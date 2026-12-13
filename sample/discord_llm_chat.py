@@ -11,7 +11,6 @@ import uworkflow.gallery.core as core
 from uworkflow.gallery.discord.bot import DiscordBot
 
 bot = DiscordBot()
-ci = core.ConsoleInput()
 fn = core.Function(lambda x: x)
 llm = core.LLM({
     'model': 'openai/gpt-oss-20b:cheapest',
@@ -22,7 +21,6 @@ chnk = core.Chunker()
 co = core.ConsoleOutput()
 
 bot.link(fn)
-ci.link(fn)
 fn.link(llm, dest_ep='user')
 llm.link(co, my_ep='debug')
 llm.link(chnk)

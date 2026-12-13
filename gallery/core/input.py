@@ -13,7 +13,7 @@ class PromptInput(Input):
 
 class ConsoleInput(PromptInput):
     async def process(self):
-        await super().process(input(f'ConsoleInput> '))
+        await super().process({ 'content': input(f'ConsoleInput> ') })
 
 class FileInput(Input):
     def __init__(self, filename: str, constant=True):
@@ -25,7 +25,7 @@ class FileInput(Input):
 
     def fetch(self):
         with open(self.filename, 'r') as file:
-            self.inject('out', file.read())
+            self.inject('out', { 'content': file.read() })
 
     async def process(self):
         if not self.properties.get('constant'):
