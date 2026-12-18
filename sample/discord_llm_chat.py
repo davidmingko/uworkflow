@@ -7,18 +7,20 @@ import discord
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import uworkflow.gallery.core as core
+from uworkflow.gallery.core import Chunker, Function
+from uworkflow.gallery.core.console import ConsoleOutput
 from uworkflow.gallery.discord.bot import DiscordBot
+from uworkflow.gallery.llm import HuggingFace
 
 bot = DiscordBot()
-fn = core.Function(lambda x: x)
-llm = core.LLM({
+fn = Function(lambda x: x)
+llm = HuggingFace({
     'model': 'openai/gpt-oss-20b:cheapest',
     'url': 'https://router.huggingface.co/v1',
     'use_huggingface_hub': True
 })
-chnk = core.Chunker()
-co = core.ConsoleOutput()
+chnk = Chunker()
+co = ConsoleOutput()
 
 bot.link(fn)
 fn.link(llm, dest_ep='user')

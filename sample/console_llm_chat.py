@@ -5,11 +5,12 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import uworkflow.gallery.core as core
+from uworkflow.gallery.core.console import ConsoleInput, ConsoleOutput
+from uworkflow.gallery.llm import HuggingFace
 
-ci = core.ConsoleInput()
-co = core.ConsoleOutput()
-llm = core.LLM({
+ci = ConsoleInput()
+co = ConsoleOutput()
+llm = HuggingFace({
     'model': 'openai/gpt-oss-20b:cheapest',
     'url': 'https://router.huggingface.co/v1',
     'use_huggingface_hub': True

@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 _all_nodes = dict()
 _activated = set()
 
-class Node():
+class Node(object):
     def __init__(self, endpoints=['in','out'], node_id=None):
         self.id = node_id if node_id is not None else uuid.uuid4().hex
         self.properties = dict()
@@ -13,6 +13,7 @@ class Node():
         self.debug = False
         _all_nodes[self.id] = self
         self.name = self.__class__.__name__ + ':' + str(self.id)[-4:]
+        self.rank = -1
         self.print(f'init {self.name}')
 
     def __repr__(self):
@@ -42,6 +43,13 @@ class Node():
     def filter(self, my_ep, accept_fn=lambda x: True, reject_fn=lambda x: False):
         return [ msg for msg in self.ep[my_ep] if accept_fn(msg) and not reject_fn(msg) ]
 
+    def rank_recurse(self, value=0):
+        if value >= self.rank:
+            self.rank = value
+        for L in self.conn.values():
+            for dest, _ in L:
+                dest.rank_recurse(value+1)
+
     def reset(self, recurse=False):
         if not self.properties.get('constant', False):
             for v in self.ep.values():
@@ -62,7 +70,8 @@ class Node():
                 d = data_list.popleft()
                 for dest,dest_ep in dest_list:
                     dest.inject(dest_ep, d)
-                    _activated.add(dest)
+                    if dest.rank == self.rank + 1:
+                        _activated.add(dest)
         if reset:
             self.reset()
 
@@ -87,8 +96,10 @@ class Node():
         self.print(heading)
 
     async def process(self):
+        if self.rank == -1:
+            self.rank_recurse()
         self.post()
         while _activated:
             dest = _activated.pop()
-            self.print_heading(f'Activating {dest}')
+            self.print_heading(f'{self} r{self.rank} activating {dest} r{dest.rank}')
             await dest.process()
