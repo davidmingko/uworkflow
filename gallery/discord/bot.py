@@ -274,7 +274,7 @@ class DiscordBot(commands.Bot, PromptInput):
         if not self.started:
             await self.start(self.my_cogs)
         else:
-            entries = self.ep.pop('in',list())
+            entries = self._take_messages('in')
             for entry in entries:
                 if not isinstance(entry, dict):
                     raise TypeError('Output content is not dict:', entry)

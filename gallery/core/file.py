@@ -20,6 +20,11 @@ class _FileHandleCache:
     def access(self, filename, mode):
         key = (os.path.abspath(os.fspath(filename)), mode)
         with self._lock:
+            if mode == 'r':
+                for (path, cached_mode), cached_handle in self._handles.items():
+                    if path == key[0] and cached_mode != 'r' and not cached_handle.closed:
+                        cached_handle.flush()
+                        self._schedule_flush((path, cached_mode))
             handle = self._handles.get(key)
             if handle is None or handle.closed:
                 handle = open(key[0], mode)
@@ -105,5 +110,9 @@ class FileOutput(Output):
 
     async def process(self):
         with cached_file(self.filename, self.mode) as file:
-            for msg in self.filter('in', self.accept_fn):
-                file.write(self.formatter(msg))
+            entries = self.ep['in']
+            while entries:
+                msg = entries[0]
+                if self.accept_fn(msg):
+                    file.write(self.formatter(msg))
+                entries.popleft()

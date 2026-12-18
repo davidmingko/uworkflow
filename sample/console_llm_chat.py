@@ -6,10 +6,15 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from uworkflow.gallery.core.console import ConsoleInput, ConsoleOutput
-from uworkflow.gallery.llm import HuggingFace
+from uworkflow.gallery.llm import ChatLogInput, ChatLogOutput, HuggingFace
+from uworkflow.main import tick
 
 ci = ConsoleInput()
 co = ConsoleOutput()
+chatlog_path = Path('chatlog.jsonl')
+chatlog_path.touch(exist_ok=True)
+chat_in = ChatLogInput(str(chatlog_path), constant=False)
+chat_out = ChatLogOutput(str(chatlog_path), mode='a')
 llm = HuggingFace({
     'model': 'openai/gpt-oss-20b:cheapest',
     'url': 'https://router.huggingface.co/v1',
@@ -17,13 +22,15 @@ llm = HuggingFace({
 })
 
 ci.link(llm, dest_ep='user')
+chat_in.link(llm, dest_ep='hist_in')
+llm.link(chat_out, my_ep='hist_out')
 llm.link(co)
 
 llm.debug = True
 
 async def main():
     while True:
-        await ci.process()
+        await tick()
 
 try:
     asyncio.run(main())

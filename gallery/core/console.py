@@ -13,7 +13,7 @@ class ConsoleOutput(Output):
         super().__init__(formatter=formatter, accept_fn=accept_fn)
 
     async def process(self):
-        entries = self.ep.pop('in', list())
+        entries = self._take_messages('in')
         for entry in entries:
             if entry:
                 if isinstance(entry, dict):

@@ -9,7 +9,7 @@ class OpenAI(LLM):
     async def _init_provider(self):
         self.client_llm = OpenAIClient(
             base_url=self.base_url,
-            api_key=os.environ['HF_TOKEN'],
+            api_key=os.environ['OPENAI_TOKEN'],
         )
 
     def _parse_response(self, response):

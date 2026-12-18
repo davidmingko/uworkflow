@@ -14,7 +14,7 @@ def locked():
 
 class LLM(Node, ABC):
     def __init__(self, config, preprocess_fn=lambda x: x):
-        super().__init__(endpoints=['system', 'history', 'user', 'response_format'])
+        super().__init__(endpoints=['system', 'hist_in', 'hist_out', 'user', 'response_format'])
         self._init_config(config)
         asyncio.run(self._init_provider())
         self.preprocess_fn = preprocess_fn
@@ -41,14 +41,19 @@ class LLM(Node, ABC):
         raise NotImplementedError
 
     async def process(self):
-        system_messages = self.ep.pop('system', list())
-        history = self.ep.pop('history', list())
-        user_messages = self.ep.pop('user', list())
+        system_messages = self._take_messages('system')
+        history_batches = self._take_messages('hist_in')
+        history = []
+        for batch in history_batches:
+            history.extend(batch if isinstance(batch, list) else [batch])
+        if any(not isinstance(message, dict) for message in history):
+            raise TypeError('LLM history entries must be dict objects')
+        user_messages = self._take_messages('user')
         response_format = self.ep.get('response_format', list())
         if not response_format:
             response_format = { 'type': 'text' }
 
-        def squeeze(role, msgs):
+        def squeeze(role, msgs: str|dict) -> list[dict]:
             content = list()
             for msg in msgs:
                 if isinstance(msg, str):
@@ -83,7 +88,14 @@ class LLM(Node, ABC):
             self.print('LLM request complete.')
 
         result, completion_info = self._parse_response(response)
-        self.inherit_metadata([result], user_messages)
+        metadata_sources = [message for message in user_messages if isinstance(message, dict)]
+        self.inherit_metadata([result], metadata_sources)
         self.ep['out'] = deque([result])
         self.ep['debug'] = deque([completion_info])
+        history_output = []
+        for message in user_messages:
+            content = message if isinstance(message, str) else message['content']
+            history_output.append({'role': 'user', 'content': content})
+        history_output.append({'role': 'assistant', 'content': result['content']})
+        self.ep['hist_out'] = deque(history_output)
         await super().process()
