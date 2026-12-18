@@ -9,25 +9,12 @@ if __package__ in (None, ""):
 
 from uworkflow.gallery.core import Chunker, Function
 from uworkflow.gallery.core.console import ConsoleOutput
-from uworkflow.gallery.core.node import Node
-from uworkflow.gallery.discord.bot import DiscordBot
+from uworkflow.gallery.discord.bot import DiscordChannelInput, DiscordChannelOutput
 from uworkflow.gallery.llm import ChatLogInput, ChatLogOutput, HuggingFace
 from uworkflow.main import tick
 
 
-class DiscordChannelOutput(Node):
-    def __init__(self):
-        super().__init__(endpoints=['in'])
-
-    async def process(self):
-        for entry in self._take_messages('in'):
-            channel = entry.get('metadata', {}).get('discord', {}).get('channel')
-            if channel is None:
-                raise ValueError('Discord response is missing its channel metadata')
-            await channel.send(entry['content'])
-
-
-class ChatDiscordBot(DiscordBot):
+class ChatDiscordBot(DiscordChannelInput):
     async def on_message(self, message):
         if message.author == self.user:
             return

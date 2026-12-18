@@ -20,14 +20,14 @@ def traceback_str(error=None) -> str:
     trace_list = traceback.format_exception(exc_type, exc_value, exc_traceback)
     return "".join(trace_list)
 
-class DiscordBot(commands.Bot, PromptInput):
+class DiscordChannelInput(commands.Bot, PromptInput):
     def __init__(self, cogs: list[str] = []):
         print(f"discord_bot.py: discord v{discord.__version__}")
         intents = discord.Intents.default()
         intents.message_content = True
         intents.typing = True
         commands.Bot.__init__(self, command_prefix='!', intents=intents)
-        Node.__init__(self, endpoints=['in','out'])
+        Node.__init__(self, endpoints=['out'])
         self.my_cogs = cogs
         self.started = False
         self._registered_commands: list[app_commands.Command] = []
@@ -273,14 +273,6 @@ class DiscordBot(commands.Bot, PromptInput):
     async def process(self):
         if not self.started:
             await self.start(self.my_cogs)
-        else:
-            entries = self._take_messages('in')
-            for entry in entries:
-                if not isinstance(entry, dict):
-                    raise TypeError('Output content is not dict:', entry)
-                channel_info = entry.get('metadata',{}).get('discord')
-                assert channel_info is not None
-                await channel_info['channel'].send(entry['content'])
 
     async def on_message(self, message):
         if message.author == self.user:
@@ -299,3 +291,17 @@ class DiscordBot(commands.Bot, PromptInput):
         }
         self.print(data)
         await super().process(data)
+
+
+class DiscordChannelOutput(Node):
+    def __init__(self):
+        super().__init__(endpoints=['in'])
+
+    async def process(self):
+        for entry in self._take_messages('in'):
+            if not isinstance(entry, dict):
+                raise TypeError(f'Discord output content must be a dict, got {type(entry).__name__}')
+            channel = entry.get('metadata', {}).get('discord', {}).get('channel')
+            if channel is None:
+                raise ValueError('Discord response is missing its channel metadata')
+            await channel.send(entry['content'])
