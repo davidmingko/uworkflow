@@ -6,6 +6,8 @@ from .yaml import *
 from .function import *
 from .image import *
 from .select import *
+from .mux import *
+from .demux import *
 from .template import *
 from .output import *
 from .validator import *

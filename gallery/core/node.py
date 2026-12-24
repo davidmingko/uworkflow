@@ -43,20 +43,43 @@ def rank_nodes():
         raise ValueError(f'Cannot rank cyclic node graph: {cyclic_nodes}')
 
     _rank_order = sorted(nodes, key=lambda node: node.rank)
+    for node in _rank_order:
+        if node.rank == 0:
+            node._active = True
     _ranks_dirty = False
 
 class Node(object):
-    def __init__(self, endpoints=['in','out'], node_id=None):
+    def __init__(
+        self,
+        endpoints=('in', 'out'),
+        node_id=None,
+        control=(),
+    ):
         global _ranks_dirty
+
+        endpoints = tuple(endpoints)
+        control = tuple(control)
+        if any(not isinstance(name, str) or not name for name in endpoints):
+            raise ValueError('Data endpoint names must be non-empty strings')
+        if any(not isinstance(name, str) or not name for name in control):
+            raise ValueError('Control endpoint names must be non-empty strings')
+        if len(set(endpoints)) != len(endpoints):
+            raise ValueError('Data endpoint names must be unique')
+        if len(set(control)) != len(control):
+            raise ValueError('Control endpoint names must be unique')
+        if set(endpoints).intersection(control):
+            raise ValueError('Data and control endpoint names must not overlap')
 
         self.id = node_id if node_id is not None else uuid.uuid4().hex
         self.properties = dict()
         self.ep = { name:deque() for name in endpoints }
+        self.cep = { name:None for name in control }
         self.conn = defaultdict(list)
         self.debug = True #False
         _all_nodes[self.id] = self
         self.name = self.__class__.__name__ + ':' + str(self.id)[-4:]
         self.rank = -1
+        self._active = False
         _ranks_dirty = True
         self.print(f'init {self.name}')
 
@@ -70,14 +93,38 @@ class Node(object):
     def link(self, dest, my_ep='out', dest_ep='in'):
         global _ranks_dirty
 
+        if not isinstance(dest, Node):
+            raise TypeError(f'Node connections require a Node destination, got {type(dest)}')
         if dest_ep is None:
             dest_ep = my_ep
-        if dest_ep not in dest.ep:
-            raise IndexError(f'Attempted to link output endpoint {my_ep} for {self} ' +\
-                             f'to destination endpoint {dest_ep} of {dest}, but {dest_ep} ' +\
-                             f'can only be one of {list(dest.ep.keys())}.')
+        source_type = self._endpoint_type(my_ep)
+        if source_type is None:
+            raise IndexError(
+                f'Unknown source endpoint {my_ep!r} on {self}; data endpoints: '
+                f'{list(self.ep)}, control endpoints: {list(self.cep)}'
+            )
+        destination_type = dest._endpoint_type(dest_ep)
+        if destination_type is None:
+            raise IndexError(
+                f'Unknown destination endpoint {dest_ep!r} on {dest}; data endpoints: '
+                f'{list(dest.ep)}, control endpoints: {list(dest.cep)}'
+            )
+        if source_type != destination_type:
+            raise TypeError(
+                f'Cannot link {source_type} endpoint {my_ep!r} on {self} to '
+                f'{destination_type} endpoint {dest_ep!r} on {dest}'
+            )
         self.conn[my_ep].append((dest,dest_ep))
         _ranks_dirty = True
+
+    def _endpoint_type(self, endpoint):
+        if not isinstance(endpoint, str):
+            return None
+        if endpoint in self.ep:
+            return 'data'
+        if endpoint in self.cep:
+            return 'control'
+        return None
 
     def inject(self, my_ep, data):
         try:
@@ -113,13 +160,21 @@ class Node(object):
 
     def post(self, reset=True):
         for output_ep, dest_list in self.conn.items():
-            data_list = self.ep.get(output_ep)
-            assert type(data_list) is deque
-            self.print(f'{self} post from endpoint {output_ep} to {dest_list}: {data_list}')
-            while data_list:
-                d = data_list.popleft()
+            if output_ep in self.ep:
+                data_list = self.ep[output_ep]
+                self.print(f'{self} post from endpoint {output_ep} to {dest_list}: {data_list}')
+                while data_list:
+                    data = data_list.popleft()
+                    for dest, dest_ep in dest_list:
+                        dest.inject(dest_ep, data)
+                        dest._active = True
+            elif output_ep in self.cep:
+                value = self.cep[output_ep]
                 for dest,dest_ep in dest_list:
-                    dest.inject(dest_ep, d)
+                    dest.cep[dest_ep] = value
+                    dest._active = True
+            else:
+                raise IndexError(f'Unknown connected endpoint {output_ep!r} on {self}')
         if reset:
             self.reset()
 
