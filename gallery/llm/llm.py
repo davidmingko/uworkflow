@@ -2,6 +2,7 @@ import asyncio
 import json
 from abc import ABC, abstractmethod
 from collections import deque
+from typing import Any
 
 from ..core.node import Node
 
@@ -43,15 +44,18 @@ class LLM(Node, ABC):
     async def process(self):
         system_messages = self._take_messages('system')
         history_batches = self._take_messages('hist_in')
+        response_formats = self._take_messages('response_format')
         history = []
         for batch in history_batches:
             history.extend(batch if isinstance(batch, list) else [batch])
         if any(not isinstance(message, dict) for message in history):
             raise TypeError('LLM history entries must be dict objects')
         user_messages = self._take_messages('user')
-        response_format = self.ep.get('response_format', list())
-        if not response_format:
-            response_format = { 'type': 'text' }
+        response_format = (
+            response_formats[-1]
+            if response_formats
+            else getattr(self, 'default_response_format', None)
+        )
 
         def squeeze(role, msgs: str|dict) -> list[dict]:
             content = list()
@@ -74,15 +78,18 @@ class LLM(Node, ABC):
         )
 
         self.print(f'Contacting {self.model}...')
+        response_options: dict[str, Any] = {}
+        if response_format is not None:
+            response_options['response_format'] = response_format
 
         try:
             async with lock:
                 response = self.client_llm.chat.completions.create(
                     model=self.model,
                     messages=messages,
-                    response_format=response_format,
                     max_tokens=65536,
-                    stream=False
+                    stream=False,
+                    **response_options,
                 )
         finally:
             self.print('LLM request complete.')

@@ -8,6 +8,7 @@ from .image import *
 from .select import *
 from .mux import *
 from .demux import *
+from .join import *
 from .template import *
 from .output import *
 from .validator import *

@@ -12,8 +12,6 @@ class Demux(Node):
         output_endpoints = tuple(output_endpoints)
         if any(not isinstance(endpoint, str) or not endpoint for endpoint in output_endpoints):
             raise ValueError('Demux output endpoints must be non-empty strings')
-        if len(output_endpoints) < 2 or output_endpoints[:2] != ('A', 'B'):
-            raise ValueError('Demux output endpoints must start with "A" and "B"')
         if len(set(output_endpoints)) != len(output_endpoints):
             raise ValueError('Demux output endpoints must be unique')
         if {'in', 'out', 'select'}.intersection(output_endpoints):
@@ -29,6 +27,8 @@ class Demux(Node):
 
     async def process(self):
         requested = self.cep['select']
+        if callable(requested):
+            requested = requested()
         if requested is not None:
             if not isinstance(requested, str):
                 raise TypeError('Demux selection must be an output endpoint name')
@@ -39,8 +39,7 @@ class Demux(Node):
                 )
             self._selection = requested
 
-        for message in self._take_messages('in'):
-            self.inject(self._selection, message)
+        self.route_data('in',self._selection)
         self.post(reset=False)
 
 

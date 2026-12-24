@@ -3,7 +3,9 @@ from discord import app_commands
 import os
 import sys
 import traceback
-from collections.abc import Callable
+import inspect
+from collections.abc import Callable, Mapping
+from typing import Any, Optional, Union
 from discord.ext import commands
 from ..core import PromptInput, Node
 
@@ -27,7 +29,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         intents.message_content = True
         intents.typing = True
         commands.Bot.__init__(self, command_prefix='!', intents=intents)
-        Node.__init__(self, endpoints=['out'])
+        Node.__init__(self, endpoints=['out', 'cmd'])
         self.my_cogs = cogs
         self.started = False
         self._registered_commands: list[app_commands.Command] = []
@@ -40,9 +42,9 @@ class DiscordChannelInput(commands.Bot, PromptInput):
 
     def register_command(
         self,
-        name: str,
-        description: str,
-        callback: Callable,
+        name: Union[str, Mapping[str, Any]],
+        description: Optional[str] = None,
+        callback: Optional[Callable] = None,
         *,
         default_permission: bool = True,
     ) -> None:
@@ -54,15 +56,24 @@ class DiscordChannelInput(commands.Bot, PromptInput):
 
         Parameters
         ----------
-        name : str
-            The command name (e.g. ``"my_command"``).
-        description : str
-            A short description shown in the Discord UI.
-        callback : Callable[[Interaction, *], Awaitable[Any]]
+        name : str or Mapping
+            The command name (e.g. ``"my_command"``), or a definition mapping
+            with ``name``, ``description``, and an ``arguments`` mapping.
+        description : str, optional
+            A short description shown in the Discord UI. Required when ``name``
+            is a string.
+        callback : Callable[[Interaction, *], Awaitable[Any]], optional
             An async function that receives a ``discord.Interaction`` as its
             first positional argument, followed by any keyword arguments that
             match the parameter names declared on the callback itself.
             Parameters are automatically exposed as slash-command arguments.
+            If omitted, the command definition mapping can declare arguments;
+            otherwise, the command has no arguments and its interaction data
+            is posted to the ``cmd`` endpoint.
+            The ``arguments`` mapping associates option names with definitions
+            containing a ``type`` (``string``, ``integer``, ``number``, or
+            ``boolean``), plus optional ``description``, ``required``, and
+            ``default`` fields.
         default_permission : bool, optional
             Whether the command should be available to all users by default.
             Defaults to ``True``.
@@ -75,10 +86,44 @@ class DiscordChannelInput(commands.Bot, PromptInput):
                 await interaction.response.send_message(f"{name}!" * times)
 
             bot.register_command("greet", "Say hello", greet)
+            bot.register_command({
+                "name": "inspect",
+                "description": "Pass command to the workflow",
+                "arguments": {
+                    "target": {"type": "string", "description": "What to inspect"},
+                    "detail": {"type": "boolean", "default": False},
+                },
+            })
         """
+        if isinstance(name, Mapping):
+            if description is not None or callback is not None:
+                raise TypeError('Pass a command definition mapping without description or callback')
+            definition = name
+            unknown_fields = set(definition) - {'name', 'description', 'arguments'}
+            if unknown_fields:
+                raise ValueError(f'Unknown command definition fields: {sorted(unknown_fields)}')
+            name = definition.get('name')
+            description = definition.get('description')
+            arguments = definition.get('arguments', {})
+            if not isinstance(name, str) or not name:
+                raise ValueError('Command definitions require a non-empty name')
+            if not isinstance(description, str) or not description:
+                raise ValueError('Command definitions require a non-empty description')
+            command_callback = self._command_input_callback(name, arguments)
+        else:
+            if not isinstance(name, str) or not name:
+                raise ValueError('Command name must be a non-empty string')
+            if not isinstance(description, str) or not description:
+                raise ValueError('Command description must be a non-empty string')
+            if callback is not None and not callable(callback):
+                raise TypeError('Command callback must be callable or None')
+            command_callback = (
+                callback if callback is not None else self._command_input_callback(name)
+            )
+
         cmd = app_commands.Command(
             name=name,
-            callback=callback,
+            callback=command_callback,
             description=description,
             parent=None,
         )
@@ -93,7 +138,145 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         if self.tree is not None:
             self.tree.add_command(cmd)
         else:
-            self._pending_commands.append((name, description, callback, default_permission))
+            self._pending_commands.append((name, description, command_callback, default_permission))
+
+    def _command_input_callback(
+        self,
+        name: str,
+        arguments: Optional[Mapping[str, Any]] = None,
+    ) -> Callable:
+        if arguments is None:
+            arguments = {}
+        if not isinstance(arguments, Mapping):
+            raise TypeError('Command arguments must be a mapping')
+        if len(arguments) > 25:
+            raise ValueError('Discord slash commands support at most 25 arguments')
+
+        argument_types = {
+            'str': str,
+            'string': str,
+            'int': int,
+            'integer': int,
+            'float': float,
+            'number': float,
+            'bool': bool,
+            'boolean': bool,
+        }
+        signature_parameters = [
+            inspect.Parameter(
+                'interaction',
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                annotation=discord.Interaction,
+            )
+        ]
+        descriptions = {}
+        for argument_name, definition in arguments.items():
+            if not isinstance(argument_name, str) or not argument_name.isidentifier():
+                raise ValueError(f'Invalid command argument name: {argument_name!r}')
+            if argument_name == 'interaction':
+                raise ValueError('"interaction" is reserved for the Discord interaction')
+            if isinstance(definition, type):
+                definition = {'type': definition}
+            if not isinstance(definition, Mapping):
+                raise TypeError(
+                    f'Definition for command argument {argument_name!r} must be a mapping or type'
+                )
+            unknown_fields = set(definition) - {'type', 'description', 'required', 'default'}
+            if unknown_fields:
+                raise ValueError(
+                    f'Unknown fields for command argument {argument_name!r}: '
+                    f'{sorted(unknown_fields)}'
+                )
+
+            annotation = definition.get('type')
+            if isinstance(annotation, str):
+                annotation = argument_types.get(annotation.lower())
+            if not isinstance(annotation, type):
+                raise TypeError(
+                    f'Command argument {argument_name!r} requires a supported type'
+                )
+
+            description = definition.get('description')
+            if description is not None:
+                if not isinstance(description, str):
+                    raise TypeError(
+                        f'Description for command argument {argument_name!r} must be a string'
+                    )
+                descriptions[argument_name] = description
+
+            has_default = 'default' in definition
+            required = definition.get('required', not has_default)
+            if not isinstance(required, bool):
+                raise TypeError(
+                    f'Required flag for command argument {argument_name!r} must be a bool'
+                )
+            if required and has_default:
+                raise ValueError(
+                    f'Required command argument {argument_name!r} cannot have a default'
+                )
+            default = (
+                definition['default']
+                if has_default
+                else None if not required else inspect.Parameter.empty
+            )
+            signature_parameters.append(
+                inspect.Parameter(
+                    argument_name,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    default=default,
+                    annotation=annotation,
+                )
+            )
+
+        async def callback(
+            interaction: discord.Interaction,
+            **command_arguments: Any,
+        ) -> None:
+            await interaction.response.defer()
+            channel = interaction.channel
+            data = self._build_input_data(
+                author=interaction.user,
+                guild=interaction.guild,
+                channel=channel,
+                content=f'/{name}',
+            )
+            data['command'] = {
+                'name': name,
+                'arguments': command_arguments,
+            }
+            self.print(data)
+            self.inject('cmd', data)
+            await Node.process(self)
+            await self._after_command_input()
+
+        interaction_parameter = signature_parameters[0]
+        command_parameters = signature_parameters[1:]
+        command_parameters.sort(key=lambda parameter: parameter.default is not inspect.Parameter.empty)
+        setattr(
+            callback,
+            '__signature__',
+            inspect.Signature([interaction_parameter, *command_parameters]),
+        )
+        if descriptions:
+            setattr(callback, '__discord_app_commands_param_description__', descriptions)
+        return callback
+
+    async def _after_command_input(self):
+        pass
+
+    @staticmethod
+    def _build_input_data(author, guild, channel, content) -> dict:
+        return {
+            'metadata': {
+                'discord': {
+                    'author': author,
+                    'guild': guild,
+                    'channel': channel,
+                    'category': getattr(channel, 'category', None),
+                },
+            },
+            'content': content,
+        }
 
     def command(
         self,
@@ -278,17 +461,12 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         if message.author == self.user:
             return
 
-        data = {
-            'metadata': {
-                'discord': {
-                    'author'  : message.author,
-                    'guild'   : message.guild,
-                    'channel' : message.channel,
-                    'category': message.channel.category,
-                },
-            },
-            'content': message.content,
-        }
+        data = self._build_input_data(
+            author=message.author,
+            guild=message.guild,
+            channel=message.channel,
+            content=message.content,
+        )
         self.print(data)
         await super().process(data)
 

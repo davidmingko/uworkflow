@@ -6,6 +6,10 @@ from .llm import LLM
 
 
 class HuggingFace(LLM):
+    def __init__(self, config, preprocess_fn=lambda x: x, *, response_format=None):
+        super().__init__(config, preprocess_fn)
+        self.default_response_format = response_format
+
     async def _init_provider(self):
         provider = None
         if ':' in self.model:

@@ -133,6 +133,11 @@ class Node(object):
             print(f'my endpoint data: {self.ep}')
             raise IndexError(f'Attempted to inject data into endpoint "{my_ep}" of {self}, ' +\
                              f'must be one of {list(self.ep.keys())}.')
+        self._on_data_received(my_ep)
+
+    def _on_data_received(self, endpoint):
+        if self._endpoint_type(endpoint) != 'data':
+            raise TypeError(f'Received data for non-data endpoint {endpoint!r} on {self}')
 
     def _take_messages(self, my_ep):
         try:
@@ -158,16 +163,26 @@ class Node(object):
             for connection in self.conn:
                 connection.reset()
 
+    def route_data(self, source_ep, dest_ep, dest=None, clear_source=True):
+        if dest is None: dest = self
+        # pass all data internally from source to destination endpoint (no processing, just routing)
+        source_data = self.ep[source_ep]
+        dest.ep[dest_ep].extend(source_data)
+        if source_data:
+            dest._on_data_received(dest_ep)
+        if clear_source:
+            self.ep[source_ep] = deque()
+
     def post(self, reset=True):
         for output_ep, dest_list in self.conn.items():
             if output_ep in self.ep:
                 data_list = self.ep[output_ep]
                 self.print(f'{self} post from endpoint {output_ep} to {dest_list}: {data_list}')
-                while data_list:
-                    data = data_list.popleft()
+                if data_list:
                     for dest, dest_ep in dest_list:
-                        dest.inject(dest_ep, data)
+                        self.route_data(output_ep, dest_ep, dest, clear_source=False)
                         dest._active = True
+                    data_list.clear()
             elif output_ep in self.cep:
                 value = self.cep[output_ep]
                 for dest,dest_ep in dest_list:

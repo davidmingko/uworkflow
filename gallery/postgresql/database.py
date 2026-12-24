@@ -16,13 +16,40 @@ _commit_timers = {}
 _generations = {}
 _cache_lock = threading.RLock()
 
+DEFAULT_PGHOST = 'localhost'
+DEFAULT_PGPORT = '5432'
+DEFAULT_PGDATABASE = 'karmic_weave'
+DEFAULT_PGUSER = 'postgres'
+DEFAULT_PGPASSWORD = ''
+
 
 def _resolve_dsn(dsn: str | None) -> str:
-    if dsn is None:
-        dsn = os.getenv('DATABASE_URL')
     if not dsn:
-        raise ValueError('Provide a PostgreSQL DSN or set the DATABASE_URL environment variable')
-    return dsn
+        dsn = os.getenv('DATABASE_URL')
+
+    try:
+        conninfo = import_module('psycopg.conninfo')
+    except ImportError as exc:
+        raise ImportError(
+            'PostgreSQL support requires psycopg 3; install it with '
+            '`pip install "psycopg[binary]"`.'
+        ) from exc
+
+    parameters = conninfo.conninfo_to_dict(dsn) if dsn else {}
+    defaults = {
+        'host': os.getenv('PGHOST') or DEFAULT_PGHOST,
+        'port': os.getenv('PGPORT') or DEFAULT_PGPORT,
+        'dbname': os.getenv('PGDATABASE') or DEFAULT_PGDATABASE,
+        'user': os.getenv('PGUSER') or DEFAULT_PGUSER,
+    }
+    for name, value in defaults.items():
+        if not parameters.get(name):
+            parameters[name] = value
+
+    password = os.getenv('PGPASSWORD', DEFAULT_PGPASSWORD)
+    if password and not parameters.get('password'):
+        parameters['password'] = password
+    return conninfo.make_conninfo(**parameters)
 
 
 def _quote_table(table: str) -> str:
@@ -35,22 +62,58 @@ def _quote_table(table: str) -> str:
 
 
 def get_connection(dsn: str | None = None):
-    """Return the shared psycopg connection for a PostgreSQL DSN."""
+    """Return a shared connection, creating the target database if needed."""
     key = _resolve_dsn(dsn)
     with _cache_lock:
         connection = _connections.get(key)
         if connection is None or connection.closed:
+            psycopg = _load_psycopg()
             try:
-                psycopg = import_module('psycopg')
-            except ImportError as exc:
-                raise ImportError(
-                    'PostgreSQL support requires psycopg 3; install it with '
-                    '`pip install "psycopg[binary]"`.'
-                ) from exc
-            connection = psycopg.connect(key)
+                connection = psycopg.connect(key)
+            except psycopg.errors.InvalidCatalogName:
+                _create_database(key, psycopg)
+                connection = psycopg.connect(key)
             _connections[key] = connection
             _connection_locks[key] = threading.RLock()
         return connection
+
+
+def _load_psycopg():
+    try:
+        return import_module('psycopg')
+    except ImportError as exc:
+        raise ImportError(
+            'PostgreSQL support requires psycopg 3; install it with '
+            '`pip install "psycopg[binary]"`.'
+        ) from exc
+
+
+def _create_database(dsn, psycopg):
+    conninfo = import_module('psycopg.conninfo')
+    parameters = conninfo.conninfo_to_dict(dsn)
+    database = parameters.get('dbname')
+    if not database:
+        raise ValueError('PostgreSQL connection settings are missing a database name')
+
+    admin_parameters = dict(parameters)
+    admin_parameters['dbname'] = 'postgres'
+    admin_dsn = conninfo.make_conninfo(**admin_parameters)
+    sql = import_module('psycopg.sql')
+
+    with psycopg.connect(admin_dsn, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT 1 FROM pg_database WHERE datname = %s',
+                (database,),
+            )
+            if cursor.fetchone() is not None:
+                return
+            try:
+                cursor.execute(
+                    sql.SQL('CREATE DATABASE {}').format(sql.Identifier(database))
+                )
+            except psycopg.errors.DuplicateDatabase:
+                pass
 
 
 def _schedule_commit(key):
@@ -161,6 +224,15 @@ class PostgreSQLInput(_PostgreSQLNode):
         self.print(f'PostgreSQLInput for table {self.table}')
 
     def fetch(self, index: str):
+        row = self.read(index)
+        self.inject('out', {
+            'table': self.table,
+            'index': index,
+            'row': row,
+        })
+        self.post()
+
+    def read(self, index: str):
         if not isinstance(index, str) or not index:
             raise ValueError('PostgreSQL row index must be a non-empty string')
         with _database_activity(self.dsn) as connection:
@@ -170,12 +242,19 @@ class PostgreSQLInput(_PostgreSQLNode):
                     (index,),
                 )
                 result = cursor.fetchone()
-        self.inject('out', {
-            'table': self.table,
-            'index': index,
-            'row': result[0] if result else None,
-        })
-        self.post()
+        return result[0] if result else None
+
+    def read_all(self):
+        with _database_activity(self.dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f'SELECT "index", "row" FROM {self._quoted_table} ORDER BY "index"'
+                )
+                results = cursor.fetchall()
+        return [
+            {'index': index, 'row': row}
+            for index, row in results
+        ]
 
     async def process(self):
         self.post()
@@ -190,6 +269,17 @@ class PostgreSQLOutput(_PostgreSQLNode):
     def __init__(self, table: str, dsn: str | None = None, node_id=None):
         super().__init__(table, dsn, endpoints=['in'], node_id=node_id)
         self.print(f'PostgreSQLOutput for table {self.table}')
+
+    def delete(self, index: str) -> bool:
+        if not isinstance(index, str) or not index:
+            raise ValueError('PostgreSQL row index must be a non-empty string')
+        with _database_activity(self.dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f'DELETE FROM {self._quoted_table} WHERE "index" = %s',
+                    (index,),
+                )
+                return cursor.rowcount > 0
 
     async def process(self):
         sql = (

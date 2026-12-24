@@ -12,8 +12,6 @@ class Mux(Node):
         input_endpoints = tuple(input_endpoints)
         if any(not isinstance(endpoint, str) or not endpoint for endpoint in input_endpoints):
             raise ValueError('Mux input endpoints must be non-empty strings')
-        if len(input_endpoints) < 2 or input_endpoints[:2] != ('A', 'B'):
-            raise ValueError('Mux input endpoints must start with "A" and "B"')
         if len(set(input_endpoints)) != len(input_endpoints):
             raise ValueError('Mux input endpoints must be unique')
         if {'in', 'out', 'select'}.intersection(input_endpoints):
@@ -29,6 +27,8 @@ class Mux(Node):
 
     async def process(self):
         requested = self.cep['select']
+        if callable(requested):
+            requested = requested()
         if requested is not None:
             if not isinstance(requested, str):
                 raise TypeError('Mux selection must be an input endpoint name')
@@ -39,8 +39,7 @@ class Mux(Node):
                 )
             self._selection = requested
 
-        for message in self._take_messages(self._selection):
-            self.inject('out', message)
+        self.route_data(self._selection,'out')
         self.post(reset=False)
 
 
