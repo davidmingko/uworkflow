@@ -1,3 +1,4 @@
+import asyncio
 import discord
 from discord import app_commands
 import os
@@ -32,6 +33,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         Node.__init__(self, endpoints=['out', 'cmd'])
         self.my_cogs = cogs
         self.started = False
+        self._start_task: asyncio.Task | None = None
         self._registered_commands: list[app_commands.Command] = []
         self._registered_events: dict[str, Callable] = {}
         self._pending_commands: list[tuple[str, str, Callable, bool]] = []
@@ -239,6 +241,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
                 guild=interaction.guild,
                 channel=channel,
                 content=f'/{name}',
+                interaction=interaction,
             )
             data['command'] = {
                 'name': name,
@@ -265,15 +268,18 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         pass
 
     @staticmethod
-    def _build_input_data(author, guild, channel, content) -> dict:
+    def _build_input_data(author, guild, channel, content, interaction=None) -> dict:
+        discord_metadata = {
+            'author': author,
+            'guild': guild,
+            'channel': channel,
+            'category': getattr(channel, 'category', None),
+        }
+        if interaction is not None:
+            discord_metadata['interaction'] = interaction
         return {
             'metadata': {
-                'discord': {
-                    'author': author,
-                    'guild': guild,
-                    'channel': channel,
-                    'category': getattr(channel, 'category', None),
-                },
+                'discord': discord_metadata,
             },
             'content': content,
         }
@@ -454,8 +460,13 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         await ctx.send(embed=embed)
 
     async def process(self):
-        if not self.started:
-            await self.start(self.my_cogs)
+        if self._start_task is None and not self.started:
+            self._start_task = asyncio.create_task(self.start(self.my_cogs))
+        if self._start_task is not None:
+            if self._start_task.done():
+                self._start_task.result()
+            else:
+                self._active = True
 
     async def on_message(self, message):
         if message.author == self.user:
@@ -479,7 +490,18 @@ class DiscordChannelOutput(Node):
         for entry in self._take_messages('in'):
             if not isinstance(entry, dict):
                 raise TypeError(f'Discord output content must be a dict, got {type(entry).__name__}')
-            channel = entry.get('metadata', {}).get('discord', {}).get('channel')
+            discord_metadata = entry.get('metadata', {}).get('discord', {})
+            interaction = discord_metadata.get('interaction')
+            if interaction is not None:
+                if not isinstance(interaction, discord.Interaction):
+                    raise TypeError('Discord response interaction must be a Discord Interaction')
+                if interaction.response.is_done():
+                    await interaction.followup.send(entry['content'])
+                else:
+                    await interaction.response.send_message(entry['content'])
+                continue
+
+            channel = discord_metadata.get('channel')
             if channel is None:
                 raise ValueError('Discord response is missing its channel metadata')
             await channel.send(entry['content'])

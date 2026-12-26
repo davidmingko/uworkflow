@@ -7,9 +7,18 @@ if __package__ in (None, ""):
 
 from uworkflow.gallery.core.console import ConsoleInput, ConsoleOutput
 from uworkflow.gallery.llm import ChatLogInput, ChatLogOutput, HuggingFace
-from uworkflow.main import tick
+from uworkflow.main import run
 
-ci = ConsoleInput()
+class ChatConsoleInput(ConsoleInput):
+    async def process(self):
+        chat_in.fetch()
+        if chat_in.ep['out']:
+            chat_in.post()
+        await super().process()
+        self._active = True
+
+
+ci = ChatConsoleInput()
 co = ConsoleOutput()
 chatlog_path = Path('chatlog.jsonl')
 chatlog_path.touch(exist_ok=True)
@@ -27,10 +36,10 @@ llm.link(chat_out, my_ep='hist_out')
 llm.link(co)
 
 llm.debug = True
+ci._active = True
 
 async def main():
-    while True:
-        await tick()
+    await run()
 
 try:
     asyncio.run(main())

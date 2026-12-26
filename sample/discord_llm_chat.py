@@ -11,7 +11,7 @@ from uworkflow.gallery.core import Chunker, Function
 from uworkflow.gallery.core.console import ConsoleOutput
 from uworkflow.gallery.discord.bot import DiscordChannelInput, DiscordChannelOutput
 from uworkflow.gallery.llm import ChatLogInput, ChatLogOutput, HuggingFace
-from uworkflow.main import tick
+from uworkflow.main import run, tick
 
 
 class ChatDiscordBot(DiscordChannelInput):
@@ -55,6 +55,7 @@ chat_in.link(llm, dest_ep='hist_in')
 chnk.link(channel_out)
 
 llm.debug = True
+bot._active = True
 
 async def greet(interaction: discord.Interaction, name: str, times: int = 1):
     await interaction.response.send_message(f"{name}!" * times)
@@ -62,7 +63,7 @@ async def greet(interaction: discord.Interaction, name: str, times: int = 1):
 async def main():
     bot.register_command("greet", "Say hello", greet)
     await bot.sync_commands()
-    await bot.process()
+    await run()
 
 try:
     asyncio.run(main())

@@ -43,9 +43,6 @@ def rank_nodes():
         raise ValueError(f'Cannot rank cyclic node graph: {cyclic_nodes}')
 
     _rank_order = sorted(nodes, key=lambda node: node.rank)
-    for node in _rank_order:
-        if node.rank == 0:
-            node._active = True
     _ranks_dirty = False
 
 class Node(object):
@@ -174,22 +171,26 @@ class Node(object):
             self.ep[source_ep] = deque()
 
     def post(self, reset=True):
+        postings = 0
         for output_ep, dest_list in self.conn.items():
             if output_ep in self.ep:
                 data_list = self.ep[output_ep]
-                self.print(f'{self} post from endpoint {output_ep} to {dest_list}: {data_list}')
                 if data_list:
+                    self.print(f'{self} post from endpoint {output_ep} to {dest_list}: {data_list}')
                     for dest, dest_ep in dest_list:
                         self.route_data(output_ep, dest_ep, dest, clear_source=False)
                         dest._active = True
+                        postings += 1
                     data_list.clear()
             elif output_ep in self.cep:
                 value = self.cep[output_ep]
                 for dest,dest_ep in dest_list:
                     dest.cep[dest_ep] = value
-                    dest._active = True
+                    #dest._active = True
             else:
                 raise IndexError(f'Unknown connected endpoint {output_ep!r} on {self}')
+        #if postings == 0 and len(self.conn) > 0:
+        #    self.print(f'WARNING: {self} did not post')
         if reset:
             self.reset()
 
@@ -214,4 +215,5 @@ class Node(object):
         self.print(heading)
 
     async def process(self):
+        self._active = False
         self.post()

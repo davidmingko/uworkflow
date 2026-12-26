@@ -20,7 +20,6 @@ COLUMN_GAP = 170
 NODE_GAP = 34
 HEADER_HEIGHT = 58
 PORT_ROW_HEIGHT = 25
-WIRE_LANE_HEIGHT = 14
 
 
 @dataclass
@@ -120,16 +119,16 @@ def _make_box(node: WorkflowNode, body_font, header_font) -> _NodeBox:
     return _NodeBox(node, width, height, other_lines)
 
 
-def _draw_segment(draw, start, end, color: str, dashed: bool) -> None:
+def _draw_line(draw, start, end, color: str, dashed: bool) -> None:
     x1, y1 = start
     x2, y2 = end
+    length = math.hypot(x2 - x1, y2 - y1)
+    if length == 0:
+        return
     if not dashed:
         draw.line((start, end), fill=color, width=2)
         return
 
-    length = math.hypot(x2 - x1, y2 - y1)
-    if length == 0:
-        return
     unit_x = (x2 - x1) / length
     unit_y = (y2 - y1) / length
     position = 0.0
@@ -146,40 +145,36 @@ def _draw_segment(draw, start, end, color: str, dashed: bool) -> None:
         position += 12
 
 
-def _draw_connection(draw, edge: Connection, boxes: dict[object, _NodeBox], lane_y: int | None) -> None:
+def _draw_connection(draw, edge: Connection, boxes: dict[object, _NodeBox]) -> None:
     source = boxes[edge.source_id]
     destination = boxes[edge.destination_id]
-    source_x = source.x + source.width
-    source_y = source.output_y(edge.source_endpoint)
-    destination_x = destination.x
-    destination_y = destination.input_y(edge.destination_endpoint)
+    start = (
+        source.x + source.width,
+        source.output_y(edge.source_endpoint),
+    )
+    end = (
+        destination.x,
+        destination.input_y(edge.destination_endpoint),
+    )
     color = _endpoint_color(edge.kind)
+    _draw_line(draw, start, end, color, edge.kind == 'control')
 
-    if lane_y is None:
-        middle_x = (source_x + destination_x) // 2
-        points = [
-            (source_x, source_y),
-            (middle_x, source_y),
-            (middle_x, destination_y),
-            (destination_x - 8, destination_y),
-        ]
-    else:
-        points = [
-            (source_x, source_y),
-            (source_x + 18, source_y),
-            (source_x + 18, lane_y),
-            (destination_x - 18, lane_y),
-            (destination_x - 18, destination_y),
-            (destination_x - 8, destination_y),
-        ]
-
-    for start, end in zip(points, points[1:]):
-        _draw_segment(draw, start, end, color, edge.kind == 'control')
+    delta_x = end[0] - start[0]
+    delta_y = end[1] - start[1]
+    length = math.hypot(delta_x, delta_y)
+    if length == 0:
+        return
+    unit_x = delta_x / length
+    unit_y = delta_y / length
+    base_x = end[0] - unit_x * 10
+    base_y = end[1] - unit_y * 10
+    perpendicular_x = -unit_y * 4
+    perpendicular_y = unit_x * 4
     draw.polygon(
         (
-            (destination_x - 5, destination_y),
-            (destination_x - 13, destination_y - 5),
-            (destination_x - 13, destination_y + 5),
+            end,
+            (round(base_x + perpendicular_x), round(base_y + perpendicular_y)),
+            (round(base_x - perpendicular_x), round(base_y - perpendicular_y)),
         ),
         fill=color,
     )
@@ -255,39 +250,45 @@ def render_workflow_png(output_path: str | Path) -> Path:
         rank: max(box.width for box in rank_boxes)
         for rank, rank_boxes in columns.items()
     }
+    ranks = sorted(columns)
     column_x = {}
     current_x = MARGIN
-    for rank in sorted(columns):
+    for index, rank in enumerate(ranks):
         column_x[rank] = current_x
-        current_x += column_widths[rank] + COLUMN_GAP
+        current_x += column_widths[rank]
+        if index < len(ranks) - 1:
+            current_x += COLUMN_GAP
 
-    long_edges = [
-        edge
-        for edge in graph.connections
-        if boxes[edge.destination_id].node.rank - boxes[edge.source_id].node.rank > 1
-    ]
     title_height = 42
-    nodes_top = title_height + 28 + len(long_edges) * WIRE_LANE_HEIGHT
-    max_bottom = nodes_top
-    for rank in sorted(columns):
-        current_y = nodes_top
-        for box in columns[rank]:
+    nodes_top = title_height + 28
+    column_heights = {
+        rank: sum(box.height for box in rank_boxes)
+        + NODE_GAP * max(len(rank_boxes) - 1, 0)
+        for rank, rank_boxes in columns.items()
+    }
+    content_height = max(column_heights.values())
+    for rank in ranks:
+        rank_boxes = columns[rank]
+        if len(rank_boxes) == 1:
+            rank_boxes[0].y = nodes_top + (content_height - rank_boxes[0].height) // 2
+        else:
+            total_box_height = sum(box.height for box in rank_boxes)
+            gap = (content_height - total_box_height) / (len(rank_boxes) - 1)
+            current_y = nodes_top
+            for box in rank_boxes:
+                box.y = round(current_y)
+                current_y += box.height + gap
+        for box in rank_boxes:
             box.x = column_x[rank]
-            box.y = current_y
-            current_y += box.height + NODE_GAP
-        max_bottom = max(max_bottom, current_y - NODE_GAP)
 
-    width = current_x - COLUMN_GAP + MARGIN
-    height = max_bottom + 72
+    width = current_x + MARGIN
+    height = nodes_top + content_height + 72
     image = Image.new('RGB', (max(width, 640), max(height, 240)), BACKGROUND)
     draw = ImageDraw.Draw(image)
     draw.text((MARGIN, 12), 'Workflow graph', font=header_font, fill=TEXT)
 
-    long_edge_lanes = {}
-    for index, edge in enumerate(long_edges):
-        long_edge_lanes[id(edge)] = title_height + 16 + index * WIRE_LANE_HEIGHT
     for edge in graph.connections:
-        _draw_connection(draw, edge, boxes, long_edge_lanes.get(id(edge)))
+        _draw_connection(draw, edge, boxes)
 
     for box in boxes.values():
         _draw_box(draw, box, body_font, header_font)
@@ -300,7 +301,13 @@ def render_workflow_png(output_path: str | Path) -> Path:
     )
     draw.text((MARGIN + 38, legend_y), 'Data endpoint', font=body_font, fill=MUTED_TEXT)
     control_x = MARGIN + 150
-    _draw_segment(draw, (control_x, legend_y + 7), (control_x + 30, legend_y + 7), CONTROL_COLOR, True)
+    _draw_line(
+        draw,
+        (control_x, legend_y + 7),
+        (control_x + 30, legend_y + 7),
+        CONTROL_COLOR,
+        True,
+    )
     draw.text((control_x + 38, legend_y), 'Control endpoint', font=body_font, fill=MUTED_TEXT)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)

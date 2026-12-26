@@ -20,6 +20,8 @@ class _FileHandleCache:
     def access(self, filename, mode):
         key = (os.path.abspath(os.fspath(filename)), mode)
         with self._lock:
+            if mode != 'r':
+                os.makedirs(os.path.dirname(key[0]), exist_ok=True)
             if mode == 'r':
                 for (path, cached_mode), cached_handle in self._handles.items():
                     if path == key[0] and cached_mode != 'r' and not cached_handle.closed:

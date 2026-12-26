@@ -4,7 +4,9 @@ import os
 import re
 import sqlite3
 import threading
+from collections.abc import Iterable
 from contextlib import contextmanager
+from typing import Any
 
 from ..core.node import Node
 
@@ -71,18 +73,13 @@ def close_connections():
 atexit.register(close_connections)
 
 
-class _SQLiteNode(Node):
-    def __init__(
-        self,
-        table: str,
-        db_file: str | os.PathLike[str],
-        endpoints: list[str],
-        node_id=None,
-    ):
+class SQLiteTable:
+    """Synchronous JSON-row storage for one SQLite table."""
+
+    def __init__(self, table: str, db_file: str | os.PathLike[str]):
         self._quoted_table = _quote_table(table)
         self.table = table
         self.db_file = _database_key(db_file)
-        super().__init__(endpoints=endpoints, node_id=node_id)
         self._ensure_table()
 
     def _ensure_table(self):
@@ -92,6 +89,72 @@ class _SQLiteNode(Node):
         )
         with _database_activity(self.db_file) as connection:
             connection.execute(sql)
+
+    def read(self, index: str) -> dict[str, Any] | None:
+        if not isinstance(index, str) or not index:
+            raise ValueError('SQLite row index must be a non-empty string')
+        with _database_activity(self.db_file) as connection:
+            result = connection.execute(
+                f'SELECT "row" FROM {self._quoted_table} WHERE "index" = ?',
+                (index,),
+            ).fetchone()
+        return json.loads(result['row']) if result else None
+
+    def read_all(self) -> list[dict[str, Any]]:
+        with _database_activity(self.db_file) as connection:
+            results = connection.execute(
+                f'SELECT "index", "row" FROM {self._quoted_table} ORDER BY "index"'
+            ).fetchall()
+        return [
+            {'index': result['index'], 'row': json.loads(result['row'])}
+            for result in results
+        ]
+
+    def upsert(self, index: str, row: dict[str, Any]) -> None:
+        self.upsert_many([{'index': index, 'row': row}])
+
+    def upsert_many(self, entries: Iterable[dict[str, Any]]) -> None:
+        sql = (
+            f'INSERT INTO {self._quoted_table} ("index", "row") VALUES (?, ?) '
+            'ON CONFLICT("index") DO UPDATE SET "row" = excluded."row"'
+        )
+        with _database_activity(self.db_file) as connection:
+            for payload in entries:
+                if not isinstance(payload, dict):
+                    raise TypeError(
+                        f'SQLite output expects dict payloads, got {type(payload)}'
+                    )
+                index = payload.get('index')
+                row = payload.get('row')
+                if not isinstance(index, str) or not index:
+                    raise ValueError('SQLite output requires a non-empty string "index"')
+                if not isinstance(row, dict):
+                    raise TypeError('SQLite output requires "row" to be a dict')
+                connection.execute(sql, (index, json.dumps(row)))
+
+    def delete(self, index: str) -> bool:
+        if not isinstance(index, str) or not index:
+            raise ValueError('SQLite row index must be a non-empty string')
+        with _database_activity(self.db_file) as connection:
+            cursor = connection.execute(
+                f'DELETE FROM {self._quoted_table} WHERE "index" = ?',
+                (index,),
+            )
+            return cursor.rowcount > 0
+
+
+class _SQLiteNode(Node):
+    def __init__(
+        self,
+        table: str,
+        db_file: str | os.PathLike[str],
+        endpoints: list[str],
+        node_id=None,
+    ):
+        self.store = SQLiteTable(table, db_file)
+        self.table = self.store.table
+        self.db_file = self.store.db_file
+        super().__init__(endpoints=endpoints, node_id=node_id)
 
 
 class SQLiteInput(_SQLiteNode):
@@ -116,24 +179,10 @@ class SQLiteInput(_SQLiteNode):
         self.post()
 
     def read(self, index: str):
-        if not isinstance(index, str) or not index:
-            raise ValueError('SQLite row index must be a non-empty string')
-        with _database_activity(self.db_file) as connection:
-            result = connection.execute(
-                f'SELECT "row" FROM {self._quoted_table} WHERE "index" = ?',
-                (index,),
-            ).fetchone()
-        return json.loads(result['row']) if result else None
+        return self.store.read(index)
 
     def read_all(self):
-        with _database_activity(self.db_file) as connection:
-            results = connection.execute(
-                f'SELECT "index", "row" FROM {self._quoted_table} ORDER BY "index"'
-            ).fetchall()
-        return [
-            {'index': result['index'], 'row': json.loads(result['row'])}
-            for result in results
-        ]
+        return self.store.read_all()
 
     async def process(self):
         self.post()
@@ -155,35 +204,17 @@ class SQLiteOutput(_SQLiteNode):
         self.print(f'SQLiteOutput for table {self.table} on {self.db_file}')
 
     def delete(self, index: str) -> bool:
-        if not isinstance(index, str) or not index:
-            raise ValueError('SQLite row index must be a non-empty string')
-        with _database_activity(self.db_file) as connection:
-            cursor = connection.execute(
-                f'DELETE FROM {self._quoted_table} WHERE "index" = ?',
-                (index,),
-            )
-            return cursor.rowcount > 0
+        return self.store.delete(index)
+
+    def upsert(self, index: str, row: dict):
+        self.store.upsert(index, row)
+        self.print(f'Upserted row into {self.table}: {index}')
 
     async def process(self):
-        sql = (
-            f'INSERT INTO {self._quoted_table} ("index", "row") VALUES (?, ?) '
-            'ON CONFLICT("index") DO UPDATE SET "row" = excluded."row"'
-        )
         entries = list(self.ep['in'])
-        with _database_activity(self.db_file) as connection:
-            for payload in entries:
-                if not isinstance(payload, dict):
-                    raise TypeError(
-                        f'SQLite output expects dict payloads, got {type(payload)}'
-                    )
-                index = payload.get('index')
-                row = payload.get('row')
-                if not isinstance(index, str) or not index:
-                    raise ValueError('SQLite output requires a non-empty string "index"')
-                if not isinstance(row, dict):
-                    raise TypeError('SQLite output requires "row" to be a dict')
-                connection.execute(sql, (index, json.dumps(row)))
-                self.print(f'Upserted row into {self.table}: {index}')
+        self.store.upsert_many(entries)
+        for payload in entries:
+            self.print(f'Upserted row into {self.table}: {payload["index"]}')
         self.ep['in'].clear()
         self.post()
 
@@ -195,6 +226,7 @@ __all__ = [
     'SQLiteSource',
     'SQLiteOutput',
     'SQLiteSink',
+    'SQLiteTable',
     'get_connection',
     'close_connections',
 ]
