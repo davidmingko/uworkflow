@@ -6,30 +6,13 @@ from collections.abc import Sequence
 from .node import Node
 
 
-class Join(Node):
-    """Collect inputs until all endpoints receive data or the timeout expires.
-
-    The timeout control value is measured in seconds. ``None`` disables the
-    timer, and a finite timeout is measured from the first input of each batch.
-    """
-
-    def __init__(self, input_endpoints: Sequence[str] = ('A', 'B'), node_id=None):
-        if isinstance(input_endpoints, (str, bytes)) or not isinstance(input_endpoints, Sequence):
-            raise TypeError('Join input endpoints must be a sequence of names')
-        input_endpoints = tuple(input_endpoints)
-        if any(not isinstance(endpoint, str) or not endpoint for endpoint in input_endpoints):
-            raise ValueError('Join input endpoints must be non-empty strings')
-        if not input_endpoints:
-            raise ValueError('Join requires at least one input endpoint')
-        if len(set(input_endpoints)) != len(input_endpoints):
-            raise ValueError('Join input endpoints must be unique')
-        if {'in', 'out', 'timeout'}.intersection(input_endpoints):
-            raise ValueError('Join input endpoints cannot use reserved endpoint names')
-
+class _JoinBase(Node):
+    def __init__(self, input_endpoints, node_id=None, control=(), name=None):
         super().__init__(
+            name=name,
             endpoints=[*input_endpoints, 'out'],
             node_id=node_id,
-            control=['timeout'],
+            control=['timeout', *control],
         )
         self.input_endpoints = input_endpoints
         self._batch_started_at = None
@@ -55,7 +38,8 @@ class Join(Node):
         if self._batch_started_at is None:
             self._batch_started_at = time.monotonic()
 
-        if all(self.ep[endpoint] for endpoint in self.input_endpoints):
+        self._validate_configuration()
+        if self._is_complete():
             self._flush()
             return
 
@@ -91,6 +75,7 @@ class Join(Node):
         self._timeout_handle = None
         self._armed_timeout = None
         if any(self.ep[endpoint] for endpoint in self.input_endpoints):
+            self._validate_configuration()
             self._flush()
         else:
             self._batch_started_at = None
@@ -108,5 +93,59 @@ class Join(Node):
             self.route_data(endpoint, 'out')
         self.post()
 
+    def _validate_configuration(self):
+        pass
 
-__all__ = ['Join']
+
+class JoinParallel(_JoinBase):
+    """Collect inputs until all endpoints receive data or the timeout expires.
+
+    The timeout is measured in seconds from the first input in a batch;
+    ``None`` disables it.
+    """
+
+    def __init__(self, input_endpoints: Sequence[str] = ('A', 'B'), node_id=None, name=None):
+        if isinstance(input_endpoints, (str, bytes)) or not isinstance(input_endpoints, Sequence):
+            raise TypeError('Join input endpoints must be a sequence of names')
+        input_endpoints = tuple(input_endpoints)
+        if any(not isinstance(endpoint, str) or not endpoint for endpoint in input_endpoints):
+            raise ValueError('Join input endpoints must be non-empty strings')
+        if not input_endpoints:
+            raise ValueError('Join requires at least one input endpoint')
+        if len(set(input_endpoints)) != len(input_endpoints):
+            raise ValueError('Join input endpoints must be unique')
+        if {'in', 'out', 'timeout'}.intersection(input_endpoints):
+            raise ValueError('Join input endpoints cannot use reserved endpoint names')
+
+        super().__init__(input_endpoints, node_id=node_id, name=name)
+
+    def _is_complete(self):
+        return all(self.ep[endpoint] for endpoint in self.input_endpoints)
+
+
+class JoinSerial(_JoinBase):
+    """Collect at least N inputs, or flush the partial batch on timeout.
+
+    Configure the ``N`` control endpoint with a positive integer. All inputs
+    accumulated when the batch is processed are emitted together. The
+    ``timeout`` control endpoint is measured in seconds from the first input;
+    ``None`` disables it.
+    """
+
+    def __init__(self, node_id=None, name=None):
+        super().__init__(('in',), node_id=node_id, control=('N',), name=name)
+
+    def _validate_configuration(self):
+        count = self.cep['N']
+        if count is None:
+            raise ValueError('JoinSerial N must be configured')
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise TypeError('JoinSerial N must be a positive integer')
+        if count <= 0:
+            raise ValueError('JoinSerial N must be a positive integer')
+
+    def _is_complete(self):
+        return len(self.ep['in']) >= self.cep['N']
+
+
+__all__ = ['JoinParallel', 'JoinSerial']
