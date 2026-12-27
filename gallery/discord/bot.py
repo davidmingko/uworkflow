@@ -25,12 +25,12 @@ def traceback_str(error=None) -> str:
 
 class DiscordChannelInput(commands.Bot, PromptInput):
     def __init__(self, cogs: list[str] = [], name=None):
-        print(f"discord_bot.py: discord v{discord.__version__}")
         intents = discord.Intents.default()
         intents.message_content = True
         intents.typing = True
         commands.Bot.__init__(self, command_prefix='!', intents=intents)
         Node.__init__(self, name=name, endpoints=['out', 'cmd'])
+        self.log('info', f'{self.name}: Discord client initialized', {'version': discord.__version__})
         self.my_cogs = cogs
         self.started = False
         self._start_task: asyncio.Task | None = None
@@ -248,7 +248,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
                 'name': name,
                 'arguments': command_arguments,
             }
-            self.print(data)
+            self.log('info', f'{self.name}: Discord command received', data)
             self.inject('cmd', data)
             await Node.process(self)
             await self._after_command_input()
@@ -419,7 +419,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         await commands.Bot.start(self, token)
 
     async def on_ready(self):
-        print(f"Logged in as {self.user}")
+        self.log('info', f'{self.name}: Discord connected', {'user': self.user})
         # Apply any commands that were registered before the bot was ready
         if self._pending_commands:
             for name, description, callback, default_permission in self._pending_commands:
@@ -440,15 +440,15 @@ class DiscordChannelInput(commands.Bot, PromptInput):
             self._pending_commands.clear()
         try:
             synced = await self.tree.sync()
-            self.print(f"Successfully synced {len(synced)} command(s)")
+            self.log('info', f'{self.name}: Discord commands synced', {'count': len(synced)})
         except Exception as e:
-            print(f"Failed to sync commands: {e}")
+            self.log_exception(f'{self.name}: Failed to sync Discord commands', e)
 
     async def on_error(self, event, *args, **kwargs):
-        with open('err.log', 'a') as f:
-            s = f'Unhandled message error: event={event}, args={args[0]}\n'
-            print(s)
-            f.write(s)
+        self.log('error', f'{self.name}: Unhandled Discord event error', {
+            'event': event, 'args': list(args), 'kwargs': kwargs,
+            'traceback': traceback.format_exc(),
+        })
         raise
 
     async def on_command_error(self, ctx: commands.Context, error: commands.CommandError):
@@ -458,6 +458,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         else:
             error_data = traceback_str(error)
             embed.description = f"Unknown error\n```py\n{error_data[:1000]}\n```"
+        self.log_exception(f'{self.name}: Discord command failed', error)
         await ctx.send(embed=embed)
 
     async def process(self):
@@ -479,7 +480,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
             channel=message.channel,
             content=message.content,
         )
-        self.print(data)
+        self.log('info', f'{self.name}: Discord message received', data)
         await super().process(data)
 
 

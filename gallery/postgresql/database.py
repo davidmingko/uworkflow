@@ -221,7 +221,7 @@ class PostgreSQLInput(_PostgreSQLNode):
 
     def __init__(self, table: str, dsn: str | None = None, node_id=None, name=None):
         super().__init__(table, dsn, endpoints=['out'], node_id=node_id, name=name)
-        self.print(f'PostgreSQLInput for table {self.table}')
+        self.log('info', f'{self.name}: PostgreSQL input ready', {'table': self.table})
 
     def fetch(self, index: str):
         row = self.read(index)
@@ -268,7 +268,7 @@ class PostgreSQLOutput(_PostgreSQLNode):
 
     def __init__(self, table: str, dsn: str | None = None, node_id=None, name=None):
         super().__init__(table, dsn, endpoints=['in'], node_id=node_id, name=name)
-        self.print(f'PostgreSQLOutput for table {self.table}')
+        self.log('info', f'{self.name}: PostgreSQL output ready', {'table': self.table})
 
     def delete(self, index: str) -> bool:
         if not isinstance(index, str) or not index:
@@ -300,7 +300,7 @@ class PostgreSQLOutput(_PostgreSQLNode):
                     if not isinstance(row, dict):
                         raise TypeError('PostgreSQL output requires "row" to be a dict')
                     cursor.execute(sql, (index, json.dumps(row)))
-                    self.print(f'Upserted row into {self.table}: {index}')
+                    self.log('info', f'{self.name}: Upserted PostgreSQL row', {'table': self.table, **payload})
         self.ep['in'].clear()
         self.post()
 

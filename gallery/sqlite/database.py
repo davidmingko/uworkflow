@@ -204,7 +204,7 @@ class SQLiteInput(_SQLiteNode):
         name=None,
     ):
         super().__init__(table, db_file, endpoints=['out'], node_id=node_id, name=name)
-        self.print(f'SQLiteInput for table {self.table} on {self.db_file}')
+        self.log('info', f'{self.name}: SQLite input ready', {'table': self.table, 'database': self.db_file})
 
     def fetch(self, index: str):
         row = self.read(index)
@@ -239,20 +239,20 @@ class SQLiteOutput(_SQLiteNode):
         name=None,
     ):
         super().__init__(table, db_file, endpoints=['in'], node_id=node_id, name=name)
-        self.print(f'SQLiteOutput for table {self.table} on {self.db_file}')
+        self.log('info', f'{self.name}: SQLite output ready', {'table': self.table, 'database': self.db_file})
 
     def delete(self, index: str) -> bool:
         return self.store.delete(index)
 
     def upsert(self, index: str, row: dict):
         self.store.upsert(index, row)
-        self.print(f'Upserted row into {self.table}: {index}')
+        self.log('info', f'{self.name}: Upserted SQLite row', {'table': self.table, 'index': index, 'row': row})
 
     async def process(self):
         entries = list(self.ep['in'])
         self.store.upsert_many(entries)
         for payload in entries:
-            self.print(f'Upserted row into {self.table}: {payload["index"]}')
+            self.log('info', f'{self.name}: Upserted SQLite row', {'table': self.table, **payload})
         self.ep['in'].clear()
         self.post()
 

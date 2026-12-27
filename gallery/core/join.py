@@ -74,11 +74,15 @@ class _JoinBase(Node):
     def _on_timeout(self):
         self._timeout_handle = None
         self._armed_timeout = None
-        if any(self.ep[endpoint] for endpoint in self.input_endpoints):
-            self._validate_configuration()
-            self._flush()
-        else:
-            self._batch_started_at = None
+        try:
+            if any(self.ep[endpoint] for endpoint in self.input_endpoints):
+                self._validate_configuration()
+                self._flush()
+            else:
+                self._batch_started_at = None
+        except Exception as error:
+            self.log_exception(f'{self.name}: Join timeout failed', error)
+            raise
 
     def _cancel_timeout(self):
         if self._timeout_handle is not None:

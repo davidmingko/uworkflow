@@ -14,7 +14,11 @@ async def tick():
             if not node._active:
                 continue
             node._active = False
-            await node.process()
+            try:
+                await node.process()
+            except Exception as error:
+                node.log_exception(f'{node.name}: Processing failed', error)
+                raise
 
 
 async def run():

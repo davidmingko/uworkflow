@@ -77,7 +77,7 @@ class LLM(Node, ABC):
             squeeze('user', user_messages)
         )
 
-        self.print(f'Contacting {self.model}...')
+        self.log('info', f'{self.name}: Contacting model', {'model': self.model})
         response_options: dict[str, Any] = {}
         if response_format is not None:
             response_options['response_format'] = response_format
@@ -92,7 +92,7 @@ class LLM(Node, ABC):
                     **response_options,
                 )
         finally:
-            self.print('LLM request complete.')
+            self.log('info', f'{self.name}: LLM request complete', {'model': self.model})
 
         result, completion_info = self._parse_response(response)
         metadata_sources = [message for message in user_messages if isinstance(message, dict)]

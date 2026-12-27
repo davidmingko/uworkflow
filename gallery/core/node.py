@@ -1,9 +1,57 @@
+import csv
+import json
+import math
+import os
+import threading
+import traceback
 import uuid
 from collections import defaultdict, deque
+from datetime import datetime
 
 _all_nodes = dict()
 _rank_order = []
 _ranks_dirty = True
+_log_file = os.environ.get('UWORKFLOW_DEBUG_CSV') or None
+_log_lock = threading.RLock()
+
+
+def configure_log_file(path: str | os.PathLike[str] | None):
+    """Set the shared CSV log destination, or use the console when path is None."""
+    global _log_file
+    if path is not None:
+        path = os.fspath(path)
+        if not isinstance(path, str) or not path:
+            raise ValueError('Log file must be a non-empty path or None')
+    with _log_lock:
+        _log_file = path
+
+
+def _json_log_value(value, active):
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, (dict, list, tuple, deque, set, frozenset)):
+        if id(value) in active:
+            return '<circular reference>'
+        active.add(id(value))
+        try:
+            if isinstance(value, dict):
+                keys = [str(key) for key in value]
+                if len(set(keys)) != len(keys):
+                    return {'__mapping_entries__': [
+                        {'key': key, 'key_type': type(original).__name__,
+                         'value': _json_log_value(item, active)}
+                        for key, (original, item) in zip(keys, value.items())
+                    ]}
+                return {
+                    key: _json_log_value(item, active)
+                    for key, item in zip(keys, value.values())
+                }
+            return [_json_log_value(item, active) for item in value]
+        finally:
+            active.remove(id(value))
+    return str(value)
 
 
 def rank_nodes():
@@ -74,12 +122,12 @@ class Node(object):
         self.cep = { name:None for name in control }
         self.conn = defaultdict(list)
         self.debug = True #False
-        _all_nodes[self.id] = self
         self.name = name if name else self.__class__.__name__ + ':' + str(self.id)[-4:]
         self.rank = -1
         self._active = False
+        self.log('info', 'initialized', {})
+        _all_nodes[self.id] = self
         _ranks_dirty = True
-        self.print(f'init {self.name}')
 
     def __repr__(self):
         return self.name
@@ -127,10 +175,12 @@ class Node(object):
     def inject(self, my_ep, data):
         try:
             self.ep[my_ep].append(data)
-        except KeyError:
-            print(f'my endpoint data: {self.ep}')
+        except KeyError as error:
+            self.log_exception(f'Invalid input endpoint', error, {
+                'endpoint': my_ep, 'available_endpoints': list(self.ep),
+            }, source_node='', dest_node=self.name, dest_endpoint=str(my_ep))
             raise IndexError(f'Attempted to inject data into endpoint "{my_ep}" of {self}, ' +\
-                             f'must be one of {list(self.ep.keys())}.')
+                             f'must be one of {list(self.ep.keys())}.') from error
         self._on_data_received(my_ep)
 
     def _on_data_received(self, endpoint):
@@ -140,9 +190,12 @@ class Node(object):
     def _take_messages(self, my_ep):
         try:
             messages = self.ep[my_ep]
-        except KeyError:
+        except KeyError as error:
+            self.log_exception(f'Invalid input endpoint', error, {
+                'endpoint': my_ep, 'available_endpoints': list(self.ep),
+            }, source_endpoint=str(my_ep))
             raise IndexError(f'Cannot take messages from endpoint "{my_ep}" of {self}, ' +\
-                             f'must be one of {list(self.ep.keys())}.')
+                             f'must be one of {list(self.ep.keys())}.') from error
         entries = list(messages)
         messages.clear()
         return entries
@@ -165,6 +218,10 @@ class Node(object):
         if dest is None: dest = self
         # pass all data internally from source to destination endpoint (no processing, just routing)
         source_data = self.ep[source_ep]
+        if source_data and self.debug:
+            action = 'Routing' if dest is self else 'Posting'
+            self.log('info', f'{action} endpoint data', {'data': list(source_data)},
+                     source_endpoint=source_ep, dest_node=dest.name, dest_endpoint=dest_ep)
         dest.ep[dest_ep].extend(source_data)
         if source_data:
             dest._on_data_received(dest_ep)
@@ -172,16 +229,13 @@ class Node(object):
             self.ep[source_ep] = deque()
 
     def post(self, reset=True):
-        postings = 0
         for output_ep, dest_list in self.conn.items():
             if output_ep in self.ep:
                 data_list = self.ep[output_ep]
                 if data_list:
-                    self.print(f'{self} post from endpoint {output_ep} to {dest_list}: {data_list}')
                     for dest, dest_ep in dest_list:
                         self.route_data(output_ep, dest_ep, dest, clear_source=False)
                         dest._active = True
-                        postings += 1
                     data_list.clear()
             elif output_ep in self.cep:
                 value = self.cep[output_ep]
@@ -190,8 +244,6 @@ class Node(object):
                     #dest._active = True
             else:
                 raise IndexError(f'Unknown connected endpoint {output_ep!r} on {self}')
-        #if postings == 0 and len(self.conn) > 0:
-        #    self.print(f'WARNING: {self} did not post')
         if reset:
             self.reset()
 
@@ -205,15 +257,59 @@ class Node(object):
                     metadata[k] = v
             dest_entry['metadata'] = metadata
 
-    def print(self, fmt, **kwargs):
-        if self.debug:
-            print(fmt, **kwargs)
+    def log(
+        self, level: str, subject: str, details: dict | None = None, *,
+        source_node: str | None = None, source_endpoint: str = '',
+        dest_node: str = '', dest_endpoint: str = '',
+    ):
+        if not isinstance(level, str):
+            raise TypeError('Log level must be a string')
+        level = level.lower()
+        if level not in ('info', 'warning', 'error'):
+            raise ValueError(f'Unknown log level: {level!r}')
+        if not isinstance(subject, str) or not subject:
+            raise ValueError('Log subject must be a non-empty string')
+        if details is not None and not isinstance(details, dict):
+            raise TypeError('Log details must be a dict or None')
+        if source_node is None:
+            source_node = self.name
+        if any(not isinstance(value, str) for value in (source_node, source_endpoint, dest_node, dest_endpoint)):
+            raise TypeError('Log node and endpoint names must be strings')
+        if level == 'info' and not self.debug:
+            return
+        timestamp = datetime.now().astimezone().isoformat(timespec='milliseconds')
+        date, time = timestamp.split('T', 1)
+        encoded = json.dumps(_json_log_value(details if details is not None else {}, set()),
+                             ensure_ascii=False, allow_nan=False)
+        with _log_lock:
+            if _log_file is None:
+                print(f'{timestamp} {level.upper()} {subject} {encoded}')
+            else:
+                with open(_log_file, 'a', encoding='utf-8', newline='') as file:
+                    csv.writer(file, lineterminator='\n').writerow((
+                        date, time, level, source_node, source_endpoint,
+                        dest_node, dest_endpoint, subject, encoded,
+                    ))
+
+    def log_exception(
+        self, subject: str, error: BaseException, details: dict | None = None, *,
+        source_node: str | None = None, source_endpoint: str = '',
+        dest_node: str = '', dest_endpoint: str = '',
+    ):
+        context = dict(details) if details is not None else {}
+        context['exception'] = {
+            'type': type(error).__name__,
+            'message': str(error),
+            'traceback': ''.join(traceback.format_exception(type(error), error, error.__traceback__)),
+        }
+        self.log('error', subject, context, source_node=source_node, source_endpoint=source_endpoint,
+                 dest_node=dest_node, dest_endpoint=dest_endpoint)
 
     def print_heading(self, heading, width=100):
         if len(heading) < width - 4 - 4:
             heading = f'--- {heading} '
             heading += '-' * (width - len(heading) - 1) + '<'
-        self.print(heading)
+        self.log('info', heading, {})
 
     async def process(self):
         self._active = False

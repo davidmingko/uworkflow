@@ -28,7 +28,12 @@ class HuggingFace(LLM):
         try:
             await super().process()
         except Exception as error:
-            self._print_error_details(error)
+            details = {}
+            if isinstance(error, huggingface_hub.errors.BadRequestError):
+                details.update(server_message=error.server_message, request_id=error.request_id)
+                if error.response is not None:
+                    details.update(status_code=error.response.status_code, response_body=error.response.text)
+            self.log_exception(f'{self.name}: Hugging Face request failed', error, details)
             raise
 
     def _parse_response(self, response):
@@ -56,12 +61,3 @@ class HuggingFace(LLM):
                 'content': response.choices[0].message.content,
             }
         return result, completion_info
-
-    def _print_error_details(self, error):
-        if isinstance(error, huggingface_hub.errors.BadRequestError):
-            print('--- Hugging Face Error Details ---')
-            print(f'Server Message: {error.server_message}')
-            print(f'Request ID: {error.request_id}')
-            if error.response is not None:
-                print(f'HTTP Status Code: {error.response.status_code}')
-                print(f'Raw Response Body: {error.response.text}')
