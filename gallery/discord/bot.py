@@ -24,13 +24,13 @@ def traceback_str(error=None) -> str:
     return "".join(trace_list)
 
 class DiscordChannelInput(commands.Bot, PromptInput):
-    def __init__(self, cogs: list[str] = []):
+    def __init__(self, cogs: list[str] = [], name=None):
         print(f"discord_bot.py: discord v{discord.__version__}")
         intents = discord.Intents.default()
         intents.message_content = True
         intents.typing = True
         commands.Bot.__init__(self, command_prefix='!', intents=intents)
-        Node.__init__(self, endpoints=['out', 'cmd'])
+        Node.__init__(self, name=name, endpoints=['out', 'cmd'])
         self.my_cogs = cogs
         self.started = False
         self._start_task: asyncio.Task | None = None
@@ -234,7 +234,8 @@ class DiscordChannelInput(commands.Bot, PromptInput):
             interaction: discord.Interaction,
             **command_arguments: Any,
         ) -> None:
-            await interaction.response.defer()
+            if not interaction.response.is_done():
+                await interaction.response.defer()
             channel = interaction.channel
             data = self._build_input_data(
                 author=interaction.user,
@@ -483,8 +484,8 @@ class DiscordChannelInput(commands.Bot, PromptInput):
 
 
 class DiscordChannelOutput(Node):
-    def __init__(self):
-        super().__init__(endpoints=['in'])
+    def __init__(self, name=None):
+        super().__init__(name=name, endpoints=['in'])
 
     async def process(self):
         for entry in self._take_messages('in'):

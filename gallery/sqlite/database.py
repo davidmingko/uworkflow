@@ -4,7 +4,7 @@ import os
 import re
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from typing import Any
 
@@ -142,6 +142,41 @@ class SQLiteTable:
             )
             return cursor.rowcount > 0
 
+    @staticmethod
+    @contextmanager
+    def transaction(tables: Mapping[str, 'SQLiteTable']):
+        """Access tables in one database within a single atomic transaction."""
+        if not tables or any(not isinstance(table, SQLiteTable) for table in tables.values()):
+            raise TypeError('SQLite transactions require SQLiteTable instances')
+        databases = {table.db_file for table in tables.values()}
+        if len(databases) != 1:
+            raise ValueError('SQLite transaction tables must use the same database')
+        with _database_activity(next(iter(databases))) as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            yield {
+                name: _SQLiteTransactionTable(connection, table)
+                for name, table in tables.items()
+            }
+
+
+class _SQLiteTransactionTable:
+    def __init__(self, connection: sqlite3.Connection, table: SQLiteTable):
+        self.connection = connection
+        self.quoted_table = table._quoted_table
+
+    def read(self, index: str) -> dict[str, Any] | None:
+        result = self.connection.execute(
+            f'SELECT "row" FROM {self.quoted_table} WHERE "index" = ?', (index,)
+        ).fetchone()
+        return json.loads(result['row']) if result else None
+
+    def upsert(self, index: str, row: dict[str, Any]) -> None:
+        self.connection.execute(
+            f'INSERT INTO {self.quoted_table} ("index", "row") VALUES (?, ?) '
+            'ON CONFLICT("index") DO UPDATE SET "row" = excluded."row"',
+            (index, json.dumps(row)),
+        )
+
 
 class _SQLiteNode(Node):
     def __init__(
@@ -150,11 +185,12 @@ class _SQLiteNode(Node):
         db_file: str | os.PathLike[str],
         endpoints: list[str],
         node_id=None,
+        name=None,
     ):
         self.store = SQLiteTable(table, db_file)
         self.table = self.store.table
         self.db_file = self.store.db_file
-        super().__init__(endpoints=endpoints, node_id=node_id)
+        super().__init__(name=name, endpoints=endpoints, node_id=node_id)
 
 
 class SQLiteInput(_SQLiteNode):
@@ -165,8 +201,9 @@ class SQLiteInput(_SQLiteNode):
         table: str,
         db_file: str | os.PathLike[str] = 'data.db',
         node_id=None,
+        name=None,
     ):
-        super().__init__(table, db_file, endpoints=['out'], node_id=node_id)
+        super().__init__(table, db_file, endpoints=['out'], node_id=node_id, name=name)
         self.print(f'SQLiteInput for table {self.table} on {self.db_file}')
 
     def fetch(self, index: str):
@@ -199,8 +236,9 @@ class SQLiteOutput(_SQLiteNode):
         table: str,
         db_file: str | os.PathLike[str] = 'data.db',
         node_id=None,
+        name=None,
     ):
-        super().__init__(table, db_file, endpoints=['in'], node_id=node_id)
+        super().__init__(table, db_file, endpoints=['in'], node_id=node_id, name=name)
         self.print(f'SQLiteOutput for table {self.table} on {self.db_file}')
 
     def delete(self, index: str) -> bool:

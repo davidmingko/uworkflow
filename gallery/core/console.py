@@ -8,9 +8,9 @@ class ConsoleInput(PromptInput):
 
 
 class ConsoleOutput(Output):
-    def __init__(self, formatter=lambda x: x):
+    def __init__(self, formatter=lambda x: x, name=None):
         accept_fn = lambda entry: entry.get('content') is not None
-        super().__init__(formatter=formatter, accept_fn=accept_fn)
+        super().__init__(formatter=formatter, accept_fn=accept_fn, name=name)
 
     async def process(self):
         entries = self._take_messages('in')

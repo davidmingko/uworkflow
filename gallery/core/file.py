@@ -85,8 +85,10 @@ def cached_file(filename, mode):
 
 
 class FileInput(Input):
-    def __init__(self, filename: str, constant=True):
-        super().__init__()
+    def __init__(self, filename: str, constant=True, name=None):
+        if not name:
+            name = filename.split('/')[-1]
+        super().__init__(name=name)
         self.filename = filename
         if constant:
             self.properties['constant'] = constant
@@ -104,11 +106,11 @@ class FileInput(Input):
 
 
 class FileOutput(Output):
-    def __init__(self, filename: str, formatter=lambda x: x, accept_fn=lambda x: x, mode: str = 'a'):
+    def __init__(self, filename: str, formatter=lambda x: x, accept_fn=lambda x: x, mode: str = 'a', name=None):
         self.filename = filename
         self.mode = mode
         assert self.mode in ('w', 'a')
-        super().__init__(formatter=formatter, accept_fn=accept_fn)
+        super().__init__(formatter=formatter, accept_fn=accept_fn, name=name)
 
     async def process(self):
         with cached_file(self.filename, self.mode) as file:

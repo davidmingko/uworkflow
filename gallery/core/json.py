@@ -23,12 +23,13 @@ class JsonFileInput(FileInput):
 
 
 class JsonFileOutput(FileOutput):
-    def __init__(self, filename: str, mode: str = 'a'):
+    def __init__(self, filename: str, mode: str = 'a', name=None):
         super().__init__(
             filename,
             formatter=self._format_json,
             accept_fn=self._accept_dict_entry,
             mode=mode,
+            name=name,
         )
 
     @staticmethod

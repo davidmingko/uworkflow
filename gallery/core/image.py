@@ -1,5 +1,5 @@
 from .node import Node
 
 class Image(Node):
-    def __init__(self):
-        super().__init__(endpoints=['in','out'])
+    def __init__(self, name=None):
+        super().__init__(name=name, endpoints=['in','out'])

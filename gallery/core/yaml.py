@@ -12,10 +12,10 @@ class YamlFileInput(FileInput):
 
 
 class YamlFileOutput(Output):
-    def __init__(self, filename: str, yaml_obj):
+    def __init__(self, filename: str, yaml_obj, name=None):
         self.filename = filename
         self.yaml_obj = yaml_obj
-        super().__init__()
+        super().__init__(name=name)
 
     async def process(self):
         with cached_file(self.filename, 'w') as file:

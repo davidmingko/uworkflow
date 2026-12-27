@@ -6,7 +6,7 @@ from .node import Node
 class Demux(Node):
     """Route the ``in`` queue to the remembered selected output endpoint."""
 
-    def __init__(self, output_endpoints: Sequence[str] = ('A', 'B'), node_id=None):
+    def __init__(self, output_endpoints: Sequence[str] = ('A', 'B'), node_id=None, name=None):
         if isinstance(output_endpoints, (str, bytes)) or not isinstance(output_endpoints, Sequence):
             raise TypeError('Demux output endpoints must be a sequence of names')
         output_endpoints = tuple(output_endpoints)
@@ -18,6 +18,7 @@ class Demux(Node):
             raise ValueError('Demux output endpoints cannot use reserved endpoint names')
 
         super().__init__(
+            name=name,
             endpoints=['in', *output_endpoints],
             node_id=node_id,
             control=['select'],

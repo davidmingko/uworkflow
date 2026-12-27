@@ -57,8 +57,8 @@ def paginate_by_heading(text: str) -> dict[list]:
     return headings
 
 class Chunker(Node):
-    def __init__(self, max_chunk_size=2000):
-        super().__init__(endpoints=['in','out'])
+    def __init__(self, max_chunk_size=2000, name=None):
+        super().__init__(name=name, endpoints=['in','out'])
         self.max_chunk_size = max_chunk_size
 
     async def process(self):

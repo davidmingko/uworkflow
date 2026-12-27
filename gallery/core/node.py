@@ -48,6 +48,7 @@ def rank_nodes():
 class Node(object):
     def __init__(
         self,
+        name=None,
         endpoints=('in', 'out'),
         node_id=None,
         control=(),
@@ -74,7 +75,7 @@ class Node(object):
         self.conn = defaultdict(list)
         self.debug = True #False
         _all_nodes[self.id] = self
-        self.name = self.__class__.__name__ + ':' + str(self.id)[-4:]
+        self.name = name if name else self.__class__.__name__ + ':' + str(self.id)[-4:]
         self.rank = -1
         self._active = False
         _ranks_dirty = True

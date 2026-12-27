@@ -197,10 +197,10 @@ atexit.register(close_connections)
 
 
 class _PostgreSQLNode(Node):
-    def __init__(self, table: str, dsn: str | None, endpoints: list[str], node_id=None):
+    def __init__(self, table: str, dsn: str | None, endpoints: list[str], node_id=None, name=None):
         quoted_table = _quote_table(table)
         resolved_dsn = _resolve_dsn(dsn)
-        super().__init__(endpoints=endpoints, node_id=node_id)
+        super().__init__(name=name, endpoints=endpoints, node_id=node_id)
         self.table = table
         self._quoted_table = quoted_table
         self.dsn = resolved_dsn
@@ -219,8 +219,8 @@ class _PostgreSQLNode(Node):
 class PostgreSQLInput(_PostgreSQLNode):
     """Source node that reads JSONB rows from a PostgreSQL table."""
 
-    def __init__(self, table: str, dsn: str | None = None, node_id=None):
-        super().__init__(table, dsn, endpoints=['out'], node_id=node_id)
+    def __init__(self, table: str, dsn: str | None = None, node_id=None, name=None):
+        super().__init__(table, dsn, endpoints=['out'], node_id=node_id, name=name)
         self.print(f'PostgreSQLInput for table {self.table}')
 
     def fetch(self, index: str):
@@ -266,8 +266,8 @@ PostgreSQLSource = PostgreSQLInput
 class PostgreSQLOutput(_PostgreSQLNode):
     """Sink node that upserts JSONB rows into a PostgreSQL table."""
 
-    def __init__(self, table: str, dsn: str | None = None, node_id=None):
-        super().__init__(table, dsn, endpoints=['in'], node_id=node_id)
+    def __init__(self, table: str, dsn: str | None = None, node_id=None, name=None):
+        super().__init__(table, dsn, endpoints=['in'], node_id=node_id, name=name)
         self.print(f'PostgreSQLOutput for table {self.table}')
 
     def delete(self, index: str) -> bool:

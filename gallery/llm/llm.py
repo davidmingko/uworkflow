@@ -14,8 +14,8 @@ def locked():
 
 
 class LLM(Node, ABC):
-    def __init__(self, config, preprocess_fn=lambda x: x):
-        super().__init__(endpoints=['system', 'hist_in', 'hist_out', 'user', 'response_format', 'out', 'debug'])
+    def __init__(self, config, preprocess_fn=lambda x: x, name=None):
+        super().__init__(name=name, endpoints=['system', 'hist_in', 'hist_out', 'user', 'response_format', 'out', 'debug'])
         self._init_config(config)
         asyncio.run(self._init_provider())
         self.preprocess_fn = preprocess_fn

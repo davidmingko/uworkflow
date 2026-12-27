@@ -6,7 +6,7 @@ from .node import Node
 class Mux(Node):
     """Route the remembered selected input queue to the single ``out`` endpoint."""
 
-    def __init__(self, input_endpoints: Sequence[str] = ('A', 'B'), node_id=None):
+    def __init__(self, input_endpoints: Sequence[str] = ('A', 'B'), node_id=None, name=None):
         if isinstance(input_endpoints, (str, bytes)) or not isinstance(input_endpoints, Sequence):
             raise TypeError('Mux input endpoints must be a sequence of names')
         input_endpoints = tuple(input_endpoints)
@@ -18,6 +18,7 @@ class Mux(Node):
             raise ValueError('Mux input endpoints cannot use reserved endpoint names')
 
         super().__init__(
+            name=name,
             endpoints=[*input_endpoints, 'out'],
             node_id=node_id,
             control=['select'],

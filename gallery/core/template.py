@@ -2,8 +2,8 @@ from jinja2 import Template as JinjaTemplate
 from .node import Node
 
 class Template(Node):
-    def __init__(self):
-        super().__init__(endpoints=['template','vars','out'])
+    def __init__(self, name=None):
+        super().__init__(name=name, endpoints=['template','vars','out'])
 
     async def process(self):
         variables = {}

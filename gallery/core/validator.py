@@ -2,8 +2,8 @@ from jsonschema import Draft7Validator
 from .node import Node
 
 class SchemaValidator(Node):
-    def __init__(self):
-        super().__init__(endpoints=['schema','in','out'])
+    def __init__(self, name=None):
+        super().__init__(name=name, endpoints=['schema','in','out'])
 
     async def process(self):
         schema = self.endpoint.get('schema')
