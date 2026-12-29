@@ -24,13 +24,15 @@ def traceback_str(error=None) -> str:
     return "".join(trace_list)
 
 class DiscordChannelInput(commands.Bot, PromptInput):
+    """Route leading bot mentions to ``su``; consumers must authorize that endpoint."""
+
     def __init__(self, cogs: list[str] = [], name=None):
         intents = discord.Intents.default()
         intents.message_content = True
         intents.typing = True
         commands.Bot.__init__(self, command_prefix='!', intents=intents)
-        Node.__init__(self, name=name, endpoints=['out', 'cmd'])
-        self.log('info', f'{self.name}: Discord client initialized', {'version': discord.__version__})
+        Node.__init__(self, name=name, endpoints=['out', 'cmd', 'su'])
+        self.log('info', f'Discord client initialized', {'version': discord.__version__})
         self.my_cogs = cogs
         self.started = False
         self._start_task: asyncio.Task | None = None
@@ -134,7 +136,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         if default_permission:
             cmd.default_permissions = None  # Default: available to everyone
         else:
-            cmd.default_permissions = app_commands.Permissions(0)  # No one can use by default
+            cmd.default_permissions = discord.Permissions(0)  # No one can use by default
         self._registered_commands.append(cmd)
 
         if self.tree is not None:
@@ -248,7 +250,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
                 'name': name,
                 'arguments': command_arguments,
             }
-            self.log('info', f'{self.name}: Discord command received', data)
+            self.log('info', f'Discord command received', data)
             self.inject('cmd', data)
             await Node.process(self)
             await self._after_command_input()
@@ -419,7 +421,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         await commands.Bot.start(self, token)
 
     async def on_ready(self):
-        self.log('info', f'{self.name}: Discord connected', {'user': self.user})
+        self.log('info', f'Discord connected', {'user': self.user})
         # Apply any commands that were registered before the bot was ready
         if self._pending_commands:
             for name, description, callback, default_permission in self._pending_commands:
@@ -434,18 +436,18 @@ class DiscordChannelInput(commands.Bot, PromptInput):
                 if default_permission:
                     cmd.default_permissions = None  # Default: available to everyone
                 else:
-                    cmd.default_permissions = app_commands.Permissions(0)  # No one can use by default
+                    cmd.default_permissions = discord.Permissions(0)  # No one can use by default
                 self._registered_commands.append(cmd)
                 self.tree.add_command(cmd)
             self._pending_commands.clear()
         try:
             synced = await self.tree.sync()
-            self.log('info', f'{self.name}: Discord commands synced', {'count': len(synced)})
+            self.log('info', f'Discord commands synced', {'count': len(synced)})
         except Exception as e:
-            self.log_exception(f'{self.name}: Failed to sync Discord commands', e)
+            self.log_exception(f'Failed to sync Discord commands', e)
 
     async def on_error(self, event, *args, **kwargs):
-        self.log('error', f'{self.name}: Unhandled Discord event error', {
+        self.log('error', f'Unhandled Discord event error', {
             'event': event, 'args': list(args), 'kwargs': kwargs,
             'traceback': traceback.format_exc(),
         })
@@ -458,7 +460,7 @@ class DiscordChannelInput(commands.Bot, PromptInput):
         else:
             error_data = traceback_str(error)
             embed.description = f"Unknown error\n```py\n{error_data[:1000]}\n```"
-        self.log_exception(f'{self.name}: Discord command failed', error)
+        self.log_exception(f'Discord command failed', error)
         await ctx.send(embed=embed)
 
     async def process(self):
@@ -470,18 +472,27 @@ class DiscordChannelInput(commands.Bot, PromptInput):
             else:
                 self._active = True
 
+    def _message_route(self, message):
+        user = self.user
+        if user is not None:
+            for mention in (f'<@{user.id}>', f'<@!{user.id}>'):
+                if message.content.startswith(mention):
+                    return 'su', message.content[len(mention):].lstrip()
+        return 'out', message.content
+
     async def on_message(self, message):
         if message.author == self.user:
             return
 
+        endpoint, content = self._message_route(message)
         data = self._build_input_data(
             author=message.author,
             guild=message.guild,
             channel=message.channel,
-            content=message.content,
+            content=content,
         )
-        self.log('info', f'{self.name}: Discord message received', data)
-        await super().process(data)
+        self.log('info', f'Discord message received', data)
+        await super().process(data, output_ep=endpoint)
 
 
 class DiscordChannelOutput(Node):

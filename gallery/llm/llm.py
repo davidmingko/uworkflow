@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from abc import ABC, abstractmethod
 from collections import deque
 from typing import Any
@@ -7,10 +8,44 @@ from typing import Any
 from ..core.node import Node
 
 lock = asyncio.Lock()
+_USER_DELIMITER = re.compile(r'(\\)?\[\[(/?)(model-only|history-only)\]\]')
 
 
 def locked():
     return lock.locked()
+
+
+def _filter_user_content(content: str) -> tuple[str, str]:
+    model_parts = []
+    history_parts = []
+    target = None
+    position = 0
+
+    def append(text: str):
+        if target != 'history-only':
+            model_parts.append(text)
+        if target != 'model-only':
+            history_parts.append(text)
+
+    for match in _USER_DELIMITER.finditer(content):
+        append(content[position:match.start()])
+        escaped, closing, name = match.groups()
+        if escaped:
+            append(match.group()[1:])
+        elif closing:
+            if target != name:
+                raise ValueError(f'Unexpected closing user delimiter [[/{name}]]')
+            target = None
+        else:
+            if target is not None:
+                raise ValueError(f'Nested user delimiter [[{name}]] is not supported')
+            target = name
+        position = match.end()
+
+    if target is not None:
+        raise ValueError(f'Unclosed user delimiter [[{target}]]')
+    append(content[position:])
+    return ''.join(model_parts), ''.join(history_parts)
 
 
 class LLM(Node, ABC):
@@ -51,6 +86,24 @@ class LLM(Node, ABC):
         if any(not isinstance(message, dict) for message in history):
             raise TypeError('LLM history entries must be dict objects')
         user_messages = self._take_messages('user')
+        model_user_messages = []
+        history_user_messages = []
+        for message in user_messages:
+            if isinstance(message, str):
+                content = message
+            elif isinstance(message, dict):
+                content = message.get('content')
+                if not content:
+                    raise TypeError(f'Missing "content" field in message: {message}')
+                if not isinstance(content, str):
+                    raise TypeError('User message content must be a string')
+            else:
+                raise TypeError(f'Unsupported type {type(message)} in message queue: {message}')
+            model_content, history_content = _filter_user_content(content)
+            if model_content.strip() or model_content == content:
+                model_user_messages.append(model_content)
+            if history_content.strip() or history_content == content:
+                history_user_messages.append(history_content)
         response_format = (
             response_formats[-1]
             if response_formats
@@ -74,7 +127,7 @@ class LLM(Node, ABC):
         messages = self.preprocess_fn(
             squeeze('system', system_messages) +
             list(history) +
-            squeeze('user', user_messages)
+            squeeze('user', model_user_messages)
         )
 
         self.log('info', f'{self.name}: Contacting model', {'model': self.model})
@@ -100,8 +153,7 @@ class LLM(Node, ABC):
         self.ep['out'] = deque([result])
         self.ep['debug'] = deque([completion_info])
         history_output = []
-        for message in user_messages:
-            content = message if isinstance(message, str) else message['content']
+        for content in history_user_messages:
             history_output.append({'role': 'user', 'content': content})
         history_output.append({'role': 'assistant', 'content': result['content']})
         self.ep['hist_out'] = deque(history_output)

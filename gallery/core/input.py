@@ -5,6 +5,6 @@ class Input(Node):
         super().__init__(name=name, endpoints=['out'])
 
 class PromptInput(Input):
-    async def process(self, content):
-        self.inject('out', content)
+    async def process(self, content, output_ep='out'):
+        self.inject(output_ep, content)
         await super().process()

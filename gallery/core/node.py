@@ -54,6 +54,60 @@ def _json_log_value(value, active):
     return str(value)
 
 
+class LogSource:
+    def __init__(self, name: str, debug: bool = True):
+        self.name = name
+        self.debug = debug
+
+    def log(
+        self, level: str, subject: str, details: dict | None = None, *,
+        source_node: str | None = None, source_endpoint: str = '',
+        dest_node: str = '', dest_endpoint: str = '',
+    ):
+        if not isinstance(level, str):
+            raise TypeError('Log level must be a string')
+        level = level.lower()
+        if level not in ('debug', 'info', 'warning', 'error'):
+            raise ValueError(f'Unknown log level: {level!r}')
+        if not isinstance(subject, str) or not subject:
+            raise ValueError('Log subject must be a non-empty string')
+        if details is not None and not isinstance(details, dict):
+            raise TypeError('Log details must be a dict or None')
+        if source_node is None:
+            source_node = self.name
+        if any(not isinstance(value, str) for value in (source_node, source_endpoint, dest_node, dest_endpoint)):
+            raise TypeError('Log node and endpoint names must be strings')
+        if level in ('debug', 'info') and not self.debug:
+            return
+        timestamp = datetime.now().astimezone().isoformat(timespec='milliseconds')
+        date, time = timestamp.split('T', 1)
+        encoded = json.dumps(_json_log_value(details if details is not None else {}, set()),
+                             ensure_ascii=False, allow_nan=False)
+        with _log_lock:
+            if _log_file is None:
+                print(f'{timestamp} {level.upper()} {subject} {encoded}')
+            else:
+                with open(_log_file, 'a', encoding='utf-8', newline='') as file:
+                    csv.writer(file, lineterminator='\n').writerow((
+                        date, time, level, source_node, source_endpoint,
+                        dest_node, dest_endpoint, subject, encoded,
+                    ))
+
+    def log_exception(
+        self, subject: str, error: BaseException, details: dict | None = None, *,
+        source_node: str | None = None, source_endpoint: str = '',
+        dest_node: str = '', dest_endpoint: str = '',
+    ):
+        context = dict(details) if details is not None else {}
+        context['exception'] = {
+            'type': type(error).__name__,
+            'message': str(error),
+            'traceback': ''.join(traceback.format_exception(type(error), error, error.__traceback__)),
+        }
+        self.log('error', subject, context, source_node=source_node, source_endpoint=source_endpoint,
+                 dest_node=dest_node, dest_endpoint=dest_endpoint)
+
+
 def rank_nodes():
     global _rank_order, _ranks_dirty
 
@@ -93,7 +147,7 @@ def rank_nodes():
     _rank_order = sorted(nodes, key=lambda node: node.rank)
     _ranks_dirty = False
 
-class Node(object):
+class Node(LogSource):
     def __init__(
         self,
         name=None,
@@ -125,7 +179,7 @@ class Node(object):
         self.name = name if name else self.__class__.__name__ + ':' + str(self.id)[-4:]
         self.rank = -1
         self._active = False
-        self.log('info', 'initialized', {})
+        self.log('info', 'Initialized', {})
         _all_nodes[self.id] = self
         _ranks_dirty = True
 
@@ -256,54 +310,6 @@ class Node(object):
                 for k,v in src_entry.get('metadata',{}).items():
                     metadata[k] = v
             dest_entry['metadata'] = metadata
-
-    def log(
-        self, level: str, subject: str, details: dict | None = None, *,
-        source_node: str | None = None, source_endpoint: str = '',
-        dest_node: str = '', dest_endpoint: str = '',
-    ):
-        if not isinstance(level, str):
-            raise TypeError('Log level must be a string')
-        level = level.lower()
-        if level not in ('info', 'warning', 'error'):
-            raise ValueError(f'Unknown log level: {level!r}')
-        if not isinstance(subject, str) or not subject:
-            raise ValueError('Log subject must be a non-empty string')
-        if details is not None and not isinstance(details, dict):
-            raise TypeError('Log details must be a dict or None')
-        if source_node is None:
-            source_node = self.name
-        if any(not isinstance(value, str) for value in (source_node, source_endpoint, dest_node, dest_endpoint)):
-            raise TypeError('Log node and endpoint names must be strings')
-        if level == 'info' and not self.debug:
-            return
-        timestamp = datetime.now().astimezone().isoformat(timespec='milliseconds')
-        date, time = timestamp.split('T', 1)
-        encoded = json.dumps(_json_log_value(details if details is not None else {}, set()),
-                             ensure_ascii=False, allow_nan=False)
-        with _log_lock:
-            if _log_file is None:
-                print(f'{timestamp} {level.upper()} {subject} {encoded}')
-            else:
-                with open(_log_file, 'a', encoding='utf-8', newline='') as file:
-                    csv.writer(file, lineterminator='\n').writerow((
-                        date, time, level, source_node, source_endpoint,
-                        dest_node, dest_endpoint, subject, encoded,
-                    ))
-
-    def log_exception(
-        self, subject: str, error: BaseException, details: dict | None = None, *,
-        source_node: str | None = None, source_endpoint: str = '',
-        dest_node: str = '', dest_endpoint: str = '',
-    ):
-        context = dict(details) if details is not None else {}
-        context['exception'] = {
-            'type': type(error).__name__,
-            'message': str(error),
-            'traceback': ''.join(traceback.format_exception(type(error), error, error.__traceback__)),
-        }
-        self.log('error', subject, context, source_node=source_node, source_endpoint=source_endpoint,
-                 dest_node=dest_node, dest_endpoint=dest_endpoint)
 
     def print_heading(self, heading, width=100):
         if len(heading) < width - 4 - 4:
