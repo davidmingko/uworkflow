@@ -124,13 +124,17 @@ class LLM(Node, ABC):
                     raise TypeError(f'Unsupported type {type(msg)} in message queue: {msg}')
             return [{ 'role': role, 'content': '\n'.join(content) }] if len(msgs) > 0 else []
 
+        _system_messages = squeeze('system', system_messages)
+        _model_user_messages = squeeze('user', model_user_messages)
+
         messages = self.preprocess_fn(
-            squeeze('system', system_messages) +
+            _system_messages +
             list(history) +
-            squeeze('user', model_user_messages)
+            _model_user_messages
         )
 
-        self.log('info', f'{self.name}: Contacting model', {'model': self.model})
+        self.log('info', f'{self.name}: Contacting model',
+                 {'model': self.model, 'system': _system_messages, 'user': _model_user_messages })
         response_options: dict[str, Any] = {}
         if response_format is not None:
             response_options['response_format'] = response_format
@@ -145,9 +149,12 @@ class LLM(Node, ABC):
                     **response_options,
                 )
         finally:
-            self.log('info', f'{self.name}: LLM request complete', {'model': self.model})
+            pass
 
         result, completion_info = self._parse_response(response)
+        self.log('info', f'{self.name}: LLM request complete',
+                 {'model': self.model, 'result': result, 'completion_info': completion_info})
+
         metadata_sources = [message for message in user_messages if isinstance(message, dict)]
         self.inherit_metadata([result], metadata_sources)
         self.ep['out'] = deque([result])
