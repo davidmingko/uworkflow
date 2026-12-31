@@ -49,11 +49,12 @@ def _filter_user_content(content: str) -> tuple[str, str]:
 
 
 class LLM(Node, ABC):
-    def __init__(self, config, preprocess_fn=lambda x: x, name=None):
+    def __init__(self, config, preprocess_fn=lambda x: x, name=None, response_repair=None):
         super().__init__(name=name, endpoints=['system', 'hist_in', 'hist_out', 'user', 'response_format', 'out', 'debug'])
         self._init_config(config)
         asyncio.run(self._init_provider())
         self.preprocess_fn = preprocess_fn
+        self.response_repair = response_repair
 
     def _init_config(self, config):
         if isinstance(config, str):
@@ -133,27 +134,28 @@ class LLM(Node, ABC):
             _model_user_messages
         )
 
-        self.log('info', f'{self.name}: Contacting model',
+        self.log('info', f'Contacting model',
                  {'model': self.model, 'system': _system_messages, 'user': _model_user_messages })
         response_options: dict[str, Any] = {}
         if response_format is not None:
             response_options['response_format'] = response_format
 
-        try:
+        async def complete(request_messages):
             async with lock:
                 response = self.client_llm.chat.completions.create(
                     model=self.model,
-                    messages=messages,
+                    messages=request_messages,
                     max_tokens=65536,
                     stream=False,
                     **response_options,
                 )
-        finally:
-            pass
+            return self._parse_response(response)
 
-        result, completion_info = self._parse_response(response)
-        self.log('info', f'{self.name}: LLM request complete',
+        result, completion_info = await complete(messages)
+        self.log('info', f'request complete',
                  {'model': self.model, 'result': result, 'completion_info': completion_info})
+        if self.response_repair is not None:
+            result = await self.response_repair(self, result, messages, complete)
 
         metadata_sources = [message for message in user_messages if isinstance(message, dict)]
         self.inherit_metadata([result], metadata_sources)

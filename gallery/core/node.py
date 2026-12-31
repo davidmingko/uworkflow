@@ -273,8 +273,8 @@ class Node(LogSource):
         # pass all data internally from source to destination endpoint (no processing, just routing)
         source_data = self.ep[source_ep]
         if source_data and self.debug:
-            action = 'Routing' if dest is self else 'Posting'
-            self.log('info', f'{action} endpoint data', {'data': list(source_data)},
+            action = 'Route' if dest is self else 'Post'
+            self.log('info', action, {'data': list(source_data)},
                      source_endpoint=source_ep, dest_node=dest.name, dest_endpoint=dest_ep)
         dest.ep[dest_ep].extend(source_data)
         if source_data:

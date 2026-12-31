@@ -25,7 +25,7 @@ class _SQLActivity:
 
     def log_sql(self, sql: str):
         self.statements.append(sql)
-        self.logger.log('debug', f'SQLite {self.operation}: executing SQL',
+        self.logger.log('debug', f'{self.operation}: executing SQL',
                         dict(self.details, sql=sql))
 
 
@@ -102,11 +102,11 @@ def _database_activity(
     key = _database_key(db_file)
     logger = logger if logger is not None else _sqlite_log
     details = {'database': key, 'operation': operation, 'tables': list(tables)}
-    logger.log('debug', f'SQLite {operation}: activity started', details)
+    logger.log('debug', f'{operation}: activity started', details)
     try:
         connection = get_connection(key)
     except Exception as error:
-        logger.log_exception(f'SQLite {operation}: connection failed', error, details)
+        logger.log_exception(f'{operation}: connection failed', error, details)
         raise
     connection_lock = _connection_locks[key]
 
@@ -124,19 +124,19 @@ def _database_activity(
                 try:
                     connection.rollback()
                 except Exception as rollback_error:
-                    logger.log_exception(f'SQLite {operation}: rollback failed', rollback_error, context)
+                    logger.log_exception(f'{operation}: rollback failed', rollback_error, context)
                     raise
-                logger.log_exception(f'SQLite {operation}: activity failed; rollback requested', error, context)
+                logger.log_exception(f'{operation}: activity failed; rollback requested', error, context)
                 raise
             else:
                 context = dict(details, statements=activity.statements)
                 if had_transaction:
                     try:
-                        logger.log('info', f'SQLite {operation}: transaction committed', context)
+                        logger.log('info', f'{operation}: committed', context)
                     except Exception as error:
                         raise RuntimeError('SQLite transaction committed, but logging failed') from error
                 else:
-                    logger.log('debug', f'SQLite {operation}: activity completed', context)
+                    logger.log('debug', f'{operation}: completed', context)
         finally:
             connection._activity = previous_activity
 

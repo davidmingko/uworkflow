@@ -119,6 +119,6 @@ class FileOutput(Output):
                 msg = entries[0]
                 if self.accept_fn(msg):
                     formatted = self.formatter(msg)
-                    self.log('info', f'write to {self.filename}', {'data': formatted})
+                    self.log('info', f'Write', {'file': self.filename, 'data': formatted})
                     file.write(formatted)
                 entries.popleft()

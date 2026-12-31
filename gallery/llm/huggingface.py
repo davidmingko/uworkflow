@@ -6,8 +6,9 @@ from .llm import LLM
 
 
 class HuggingFace(LLM):
-    def __init__(self, config, preprocess_fn=lambda x: x, *, response_format=None, name=None):
-        super().__init__(config, preprocess_fn, name=name)
+    def __init__(self, config, preprocess_fn=lambda x: x, *, response_format=None, name=None,
+                 response_repair=None):
+        super().__init__(config, preprocess_fn, name=name, response_repair=response_repair)
         self.default_response_format = response_format
 
     async def _init_provider(self):
