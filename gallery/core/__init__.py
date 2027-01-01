@@ -16,3 +16,4 @@ from .validator import *
 from .error import *
 from .context import *
 from .chunker import *
+from .concat import *

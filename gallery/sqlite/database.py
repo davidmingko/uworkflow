@@ -266,6 +266,12 @@ class _SQLiteTransactionTable:
             (index, json.dumps(row)),
         )
 
+    def delete(self, index: str) -> bool:
+        cursor = self.connection.execute(
+            f'DELETE FROM {self.quoted_table} WHERE "index" = ?', (index,)
+        )
+        return cursor.rowcount > 0
+
 
 class _SQLiteNode(Node):
     def __init__(
