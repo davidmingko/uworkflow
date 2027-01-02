@@ -1,6 +1,6 @@
-# uworkflow
+# μworkflow
 
-uworkflow is a Python library for building asynchronous workflows from
+μworkflow (Micro Work Flow) is a Python library for building asynchronous workflows from
 connected nodes. Nodes exchange messages through named endpoints, allowing
 applications to combine input, transformations, routing, storage, LLM
 requests, and output in a directed graph.
