@@ -142,7 +142,8 @@ class LLM(Node, ABC):
 
         async def complete(request_messages):
             async with lock:
-                response = self.client_llm.chat.completions.create(
+                response = await asyncio.to_thread(
+                    self.client_llm.chat.completions.create,
                     model=self.model,
                     messages=request_messages,
                     max_tokens=65536,
@@ -154,10 +155,11 @@ class LLM(Node, ABC):
         result, completion_info = await complete(messages)
         self.log('info', f'request complete',
                  {'model': self.model, 'result': result, 'completion_info': completion_info})
+        metadata_sources = [message for message in user_messages if isinstance(message, dict)]
+        self.inherit_metadata([result], metadata_sources)
         if self.response_repair is not None:
             result = await self.response_repair(self, result, messages, complete)
 
-        metadata_sources = [message for message in user_messages if isinstance(message, dict)]
         self.inherit_metadata([result], metadata_sources)
         self.ep['out'] = deque([result])
         self.ep['debug'] = deque([completion_info])

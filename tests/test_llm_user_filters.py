@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -114,6 +115,30 @@ class UserFilterTests(unittest.TestCase):
         self.llm.inject('user', 'visible[[history-only]]not sent[[/history-only]]')
         asyncio.run(self.llm.process())
         self.llm.preprocess_fn.assert_called_once_with([{'role': 'user', 'content': 'visible'}])
+
+    def test_completion_does_not_block_the_event_loop(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def complete(**kwargs):
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError('Completion was not released')
+            return 'response'
+
+        self.llm.create.side_effect = complete
+        self.llm.inject('user', 'Act')
+
+        async def run():
+            task = asyncio.create_task(self.llm.process())
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                self.assertFalse(task.done())
+            finally:
+                release.set()
+            await task
+
+        asyncio.run(run())
 
     def test_template_variable_delimiters_are_filtered_after_rendering(self):
         template = Template()

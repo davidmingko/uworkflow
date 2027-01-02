@@ -6,7 +6,7 @@ TICK_INTERVAL_SECONDS = 0.05
 _tick_lock = asyncio.Lock()
 
 
-async def tick():
+async def tick(*, on_error=None):
     async with _tick_lock:
         if _node._ranks_dirty:
             _node.rank_nodes()
@@ -18,6 +18,8 @@ async def tick():
                 await node.process()
             except Exception as error:
                 node.log_exception(f'{node.name}: Processing failed', error)
+                if on_error is not None:
+                    on_error(node, error)
                 raise
 
 
